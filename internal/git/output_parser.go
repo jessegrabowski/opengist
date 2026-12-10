@@ -12,6 +12,7 @@ import (
 
 type File struct {
 	Filename    string   `json:"filename"`
+	Hash        string   `json:"-"` // blob hash, set only by Gist.Files
 	Size        uint64   `json:"size"`
 	HumanSize   string   `json:"human_size"`
 	OldFilename string   `json:"-"`

@@ -775,6 +775,7 @@ func (gist *Gist) Files(revision string, truncate bool) ([]*git.File, bool, erro
 
 		files = append(files, &git.File{
 			Filename:  fileCat.Name,
+			Hash:      fileCat.Hash,
 			Size:      fileCat.Size,
 			HumanSize: humanize.IBytes(fileCat.Size),
 			Content:   fileCat.Content,

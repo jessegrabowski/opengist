@@ -101,6 +101,39 @@ func TestGistIndex(t *testing.T) {
 	})
 }
 
+func TestGistFilesBlobHashChangesOnlyForEditedFile(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	_, gist, username, identifier := s.CreateGist(t, "0")
+	before := blobHashesByFilename(t, gist)
+
+	s.Login(t, "thomas")
+	s.Request(t, "POST", "/"+username+"/"+identifier+"/edit", url.Values{
+		"title":   {"Test"},
+		"name":    {"file.txt", "otherfile.txt"},
+		"content": {"updated content", "other content"},
+	}, 302)
+	after := blobHashesByFilename(t, gist)
+
+	require.Len(t, before["file.txt"], 40)
+	require.Len(t, after["file.txt"], 40)
+	require.Len(t, before["otherfile.txt"], 40)
+	require.NotEqual(t, before["file.txt"], after["file.txt"])
+	require.Equal(t, before["otherfile.txt"], after["otherfile.txt"])
+}
+
+func blobHashesByFilename(t *testing.T, gist *db.Gist) map[string]string {
+	files, _, err := gist.Files("HEAD", false)
+	require.NoError(t, err)
+
+	hashes := make(map[string]string, len(files))
+	for _, file := range files {
+		hashes[file.Filename] = file.Hash
+	}
+	return hashes
+}
+
 func TestGistIdentifierLookup(t *testing.T) {
 	s := webtest.Setup(t)
 	defer webtest.Teardown(t)

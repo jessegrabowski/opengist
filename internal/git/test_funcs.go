@@ -14,6 +14,9 @@ import (
 
 func SetupTest(t *testing.T) {
 	_ = os.Setenv("OPENGIST_SKIP_GIT_HOOKS", "1")
+	// a git installation's system config, such as Apple's init.defaultBranch=main, would
+	// change what git does where Opengist passes no option of its own
+	_ = os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 	err := config.InitConfig("", io.Discard)
 	require.NoError(t, err, "Could not init config")

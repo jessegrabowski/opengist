@@ -109,6 +109,32 @@ func TestCommits(t *testing.T) {
 	require.Equal(t, "2", nbCommits, "Repository should have 2 commits")
 }
 
+func TestResolveRevision(t *testing.T) {
+	SetupTest(t)
+	defer TeardownTest(t)
+
+	CommitToBare(t, "thomas", "gist1", map[string]string{"my_file.txt": "first\n"})
+	first := LastHashOfCommit(t, "thomas", "gist1")
+	CommitToBare(t, "thomas", "gist1", map[string]string{"my_file.txt": "second\n"})
+	second := LastHashOfCommit(t, "thomas", "gist1")
+
+	for revision, want := range map[string]string{
+		"HEAD":    second,
+		"HEAD~1":  first,
+		first[:7]: first,
+		second:    second,
+	} {
+		sha, err := ResolveRevision("thomas", "gist1", revision)
+		require.NoError(t, err, revision)
+		require.Equal(t, want, sha, revision)
+	}
+
+	for _, revision := range []string{"nope", "HEAD~5", "HEAD:my_file.txt", "--all"} {
+		_, err := ResolveRevision("thomas", "gist1", revision)
+		require.IsType(t, &RevisionNotFoundError{}, err, revision)
+	}
+}
+
 func TestContent(t *testing.T) {
 	SetupTest(t)
 	defer TeardownTest(t)

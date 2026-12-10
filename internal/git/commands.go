@@ -110,6 +110,30 @@ func CountCommits(user string, gist string) (string, error) {
 	return strings.TrimSuffix(string(stdout), "\n"), err
 }
 
+// ResolveRevision returns the full sha of the commit that `revision` names,
+// such as "HEAD", a short sha or "HEAD~1". Like the other commands here, it
+// passes --end-of-options so that a revision starting with "-" is never read
+// as an option.
+func ResolveRevision(user string, gist string, revision string) (string, error) {
+	cmd := exec.Command("git", "log", "-1", "--format=%H", "--end-of-options", revision, "--")
+	cmd.Dir = RepositoryPath(user, gist)
+
+	stdout, err := cmd.Output()
+	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 128 {
+		return "", &RevisionNotFoundError{}
+	}
+	if err != nil {
+		return "", err
+	}
+
+	// a revision naming a tree or a blob, such as HEAD:file.txt, has no commit to print
+	sha := strings.TrimSpace(string(stdout))
+	if sha == "" {
+		return "", &RevisionNotFoundError{}
+	}
+	return sha, nil
+}
+
 func GetFilesOfRepository(user string, gist string, revision string) ([]string, error) {
 	repositoryPath := RepositoryPath(user, gist)
 

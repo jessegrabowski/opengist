@@ -140,6 +140,68 @@ func TestCreateComment(t *testing.T) {
 		requireNbComments(t, username, identifier, 1)
 	})
 
+	t.Run("LineAnchor", func(t *testing.T) {
+		_, gist, username, identifier := s.CreateGist(t, "0")
+		sha, err := gist.ResolveRevision("HEAD")
+		require.NoError(t, err)
+
+		s.Login(t, "alice")
+		s.Request(t, "POST", "/"+username+"/"+identifier+"/comments", url.Values{
+			"content":    {"On this line"},
+			"file_name":  {"file.txt"},
+			"commit_sha": {sha},
+			"line_start": {"1"},
+			"line_end":   {"1"},
+		}, 302)
+
+		comments, err := gist.GetComments()
+		require.NoError(t, err)
+		require.Len(t, comments, 1)
+		require.Equal(t, &db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1}, comments[0].LineAnchor())
+	})
+
+	t.Run("InvalidLineAnchor", func(t *testing.T) {
+		_, gist, username, identifier := s.CreateGist(t, "0")
+		sha, err := gist.ResolveRevision("HEAD")
+		require.NoError(t, err)
+
+		s.Login(t, "alice")
+		resp := s.Request(t, "POST", "/"+username+"/"+identifier+"/comments", url.Values{
+			"content":    {"Past the end"},
+			"file_name":  {"file.txt"},
+			"commit_sha": {sha},
+			"line_start": {"1"},
+			"line_end":   {"2"},
+		}, 302)
+		require.Equal(t, "/"+username+"/"+identifier+"#comments", resp.Header.Get("Location"))
+		requireNbComments(t, username, identifier, 0)
+
+		// the test server keeps only the session cookie, so send the flash back
+		var flashCookie string
+		for _, cookie := range resp.Cookies() {
+			if cookie.Name == "flash" {
+				flashCookie = cookie.Name + "=" + cookie.Value
+			}
+		}
+		require.NotEmpty(t, flashCookie)
+		resp = s.RequestWithHeaders(t, "GET", "/"+username+"/"+identifier, nil, 200, map[string]string{"Cookie": flashCookie})
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Contains(t, string(body), "The commented lines do not exist in this file at this revision")
+	})
+
+	t.Run("PartialLineAnchor", func(t *testing.T) {
+		_, _, username, identifier := s.CreateGist(t, "0")
+
+		s.Login(t, "alice")
+		resp := s.Request(t, "POST", "/"+username+"/"+identifier+"/comments", url.Values{
+			"content":    {"Which line?"},
+			"line_start": {"1"},
+		}, 302)
+		require.Equal(t, "/"+username+"/"+identifier+"#comments", resp.Header.Get("Location"))
+		requireNbComments(t, username, identifier, 0)
+	})
+
 	t.Run("ArchivedGist", func(t *testing.T) {
 		_, _, username, identifier := s.CreateGist(t, "0")
 

@@ -2,6 +2,7 @@ package render
 
 import (
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/rs/zerolog/log"
@@ -47,6 +48,23 @@ func RenderFiles(files []*git.File) []RenderedFile {
 	wg.Wait()
 
 	return renderedFiles
+}
+
+// LineCount returns how many numbered lines the gist page shows for the file,
+// or 0 when it shows the file another way, such as rendered Markdown, a
+// notebook or an image. The extension checks match the isMarkdown, isMermaid
+// and isJupyter template functions, which pick those views in gist.html.
+func LineCount(file *git.File) int {
+	switch strings.ToLower(filepath.Ext(file.Filename)) {
+	case ".md", ".mmd", ".ipynb":
+		return 0
+	}
+
+	highlighted, ok := processFile(file).(HighlightedFile)
+	if !ok || highlighted.Content == "" {
+		return 0
+	}
+	return len(highlighted.Lines)
 }
 
 func processFile(file *git.File) RenderedFile {

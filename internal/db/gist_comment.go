@@ -28,6 +28,37 @@ type GistComment struct {
 	UpdatedAt int64
 }
 
+// LineAnchor is a range of lines of a file at a commit, which a comment can
+// be attached to.
+type LineAnchor struct {
+	FileName  string
+	CommitSha string
+	LineStart uint
+	LineEnd   uint
+}
+
+// LineAnchor returns the lines the comment is attached to, or nil for a
+// comment on the whole gist.
+func (comment *GistComment) LineAnchor() *LineAnchor {
+	if comment.FileName == nil || comment.CommitSha == nil || comment.LineStart == nil || comment.LineEnd == nil {
+		return nil
+	}
+	return &LineAnchor{
+		FileName:  *comment.FileName,
+		CommitSha: *comment.CommitSha,
+		LineStart: *comment.LineStart,
+		LineEnd:   *comment.LineEnd,
+	}
+}
+
+// SetLineAnchor attaches the comment to the lines of anchor.
+func (comment *GistComment) SetLineAnchor(anchor LineAnchor) {
+	comment.FileName = &anchor.FileName
+	comment.CommitSha = &anchor.CommitSha
+	comment.LineStart = &anchor.LineStart
+	comment.LineEnd = &anchor.LineEnd
+}
+
 // GetComments returns every comment posted on the gist, oldest first, with
 // their author preloaded.
 func (gist *Gist) GetComments() ([]*GistComment, error) {
@@ -152,7 +183,26 @@ func (comment *GistComment) CanDelete(user *User, gist *Gist) bool {
 // -- DTO -- //
 
 type GistCommentDTO struct {
-	Content string `validate:"required,max=3000" form:"content"`
+	Content   string `validate:"required,max=3000" form:"content"`
+	FileName  string `form:"file_name"`
+	CommitSha string `form:"commit_sha"`
+	LineStart uint   `form:"line_start"`
+	LineEnd   uint   `form:"line_end"`
+}
+
+// LineAnchor returns the lines the comment is posted on, or nil when none of
+// the anchor fields is set. An anchor with only some of its fields set is
+// returned too, for validation to refuse.
+func (dto *GistCommentDTO) LineAnchor() *LineAnchor {
+	if dto.FileName == "" && dto.CommitSha == "" && dto.LineStart == 0 && dto.LineEnd == 0 {
+		return nil
+	}
+	return &LineAnchor{
+		FileName:  dto.FileName,
+		CommitSha: dto.CommitSha,
+		LineStart: dto.LineStart,
+		LineEnd:   dto.LineEnd,
+	}
 }
 
 // Normalize converts CRLF line endings (sent by browser textareas) to LF and

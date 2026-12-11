@@ -818,6 +818,10 @@ func (gist *Gist) File(revision string, filename string, truncate bool) (*git.Fi
 	}, err
 }
 
+func (gist *Gist) ResolveRevision(revision string) (string, error) {
+	return git.ResolveRevision(gist.User.Username, gist.Uuid, revision)
+}
+
 func (gist *Gist) FileNames(revision string) ([]string, error) {
 	return git.GetFilesOfRepository(gist.User.Username, gist.Uuid, revision)
 }

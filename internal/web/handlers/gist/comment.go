@@ -67,6 +67,16 @@ func CreateComment(ctx *context.Context) error {
 		UserID:  ctx.User.ID,
 		Content: dto.Content,
 	}
+	if anchor := dto.LineAnchor(); anchor != nil {
+		err := handlers.ValidateLineAnchor(gist, anchor)
+		if errors.Is(err, handlers.ErrInvalidLineAnchor) {
+			ctx.AddFlash(ctx.Tr("validation.invalid-comment-lines"), "error")
+			return ctx.RedirectTo(gistUrl(gist) + "#comments")
+		} else if err != nil {
+			return ctx.ErrorRes(500, "Error validating comment lines", err)
+		}
+		comment.SetLineAnchor(*anchor)
+	}
 	if err := comment.Create(); err != nil {
 		return ctx.ErrorRes(500, "Error creating comment", err)
 	}

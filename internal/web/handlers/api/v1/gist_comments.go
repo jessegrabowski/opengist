@@ -93,13 +93,12 @@ func CreateComment(ctx *context.Context) error {
 		Content: dto.Content,
 	}
 	if anchor := dto.LineAnchor(); anchor != nil {
-		err := handlers.ValidateLineAnchor(g, anchor)
+		err := handlers.AttachLineAnchor(g, c, anchor)
 		if errors.Is(err, handlers.ErrInvalidLineAnchor) {
 			return ctx.ErrorJson(422, err.Error(), nil)
 		} else if err != nil {
 			return ctx.ErrorJson(500, "failed to validate comment lines", err)
 		}
-		c.SetLineAnchor(*anchor)
 	}
 	if err := c.Create(); err != nil {
 		return ctx.ErrorJson(500, "failed to create comment", err)

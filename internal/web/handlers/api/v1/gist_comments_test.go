@@ -314,6 +314,8 @@ func TestUpdateComment_API(t *testing.T) {
 		s.APIRequestUnmarshal(t, "POST", "/api/gists/"+g.Uuid+"/comments", otherWrite, map[string]interface{}{
 			"body": "on file.txt", "path": "file.txt", "commit_id": sha, "line": 1,
 		}, &anchored, 201)
+		before, err := db.GetGistComment(g.ID, anchored.ID)
+		require.NoError(t, err)
 
 		var updated types.GistComment
 		s.APIRequestUnmarshal(t, "PATCH", commentURI(g.Uuid, anchored.ID), otherWrite, map[string]interface{}{
@@ -325,6 +327,12 @@ func TestUpdateComment_API(t *testing.T) {
 		var got types.GistComment
 		s.APIRequestUnmarshal(t, "GET", commentURI(g.Uuid, anchored.ID), "", nil, &got, 200)
 		require.Equal(t, updated, got)
+
+		// the stored code the comment was made on stays too
+		after, err := db.GetGistComment(g.ID, anchored.ID)
+		require.NoError(t, err)
+		require.Equal(t, before.BlobHash, after.BlobHash)
+		require.Equal(t, before.Excerpt, after.Excerpt)
 	})
 
 	t.Run("LineFieldsIgnored", func(t *testing.T) {

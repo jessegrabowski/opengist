@@ -158,6 +158,7 @@ func TestCreateComment(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, comments, 1)
 		require.Equal(t, &db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1}, comments[0].LineAnchor())
+		require.Equal(t, "hello world", *comments[0].Excerpt)
 
 		gistPath := "/" + username + "/" + identifier
 		commentAnchor := "#comment-" + strconv.FormatUint(uint64(comments[0].ID), 10)

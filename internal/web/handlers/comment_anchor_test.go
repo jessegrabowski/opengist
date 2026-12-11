@@ -12,7 +12,7 @@ import (
 	webtest "github.com/thomiceli/opengist/internal/web/test"
 )
 
-func TestValidateLineAnchor(t *testing.T) {
+func TestAttachLineAnchor(t *testing.T) {
 	s := webtest.Setup(t)
 	defer webtest.Teardown(t)
 
@@ -25,8 +25,8 @@ func TestValidateLineAnchor(t *testing.T) {
 	s.Login(t, "thomas")
 	resp := s.Request(t, "POST", "/", url.Values{
 		"title":   {"Test"},
-		"name":    {"main.py", "notes.md", "notebook.ipynb", "data.csv", "big.txt"},
-		"content": {"a = 1\nb = 2\nc = 3", "# Notes", "{}", "a,b\n1,2", bigFile},
+		"name":    {"main.py", "notes.md", "notebook.ipynb", "data.csv", "big.txt", "cr.txt", "mixed.txt", "latin1.txt", "wide.txt"},
+		"content": {"a = 1\nb = 2\nc = 3", "# Notes", "{}", "a,b\n1,2", bigFile, "a\rb\rc", "a\rb\r\nc\nd", "caf\xe9 = 1", strings.Repeat("中", 2000)},
 		"private": {"0"},
 	}, 302)
 	location := strings.Split(strings.TrimPrefix(resp.Header.Get("Location"), "/"), "/")
@@ -40,15 +40,47 @@ func TestValidateLineAnchor(t *testing.T) {
 		return &db.LineAnchor{FileName: fileName, CommitSha: commitSha, LineStart: lineStart, LineEnd: lineEnd}
 	}
 
-	for name, valid := range map[string]*db.LineAnchor{
-		"OneLine":      anchor("main.py", sha, 2, 2),
-		"WholeFile":    anchor("main.py", sha, 1, 3),
-		"BigFileStart": anchor("big.txt", sha, 1, 1),
+	files, _, err := gist.Files(sha, false)
+	require.NoError(t, err)
+	blobHashes := map[string]string{}
+	for _, file := range files {
+		blobHashes[file.Filename] = file.Hash
+	}
+
+	for name, tc := range map[string]struct {
+		anchor  *db.LineAnchor
+		excerpt string
+	}{
+		"OneLine":      {anchor("main.py", sha, 2, 2), "b = 2"},
+		"WholeFile":    {anchor("main.py", sha, 1, 3), "a = 1\nb = 2\nc = 3"},
+		"BigFileStart": {anchor("big.txt", sha, 1, 1), "line ok"},
+		// the page numbers the lines of a file after turning "\r\n" and "\r" into "\n"
+		"CarriageReturns":       {anchor("cr.txt", sha, 3, 3), "c"},
+		"MixedLineBreaks":       {anchor("mixed.txt", sha, 2, 4), "b\nc\nd"},
+		"InvalidUtf8IsReplaced": {anchor("latin1.txt", sha, 1, 1), "caf\uFFFD = 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.NoError(t, handlers.ValidateLineAnchor(gist, valid))
+			comment := &db.GistComment{}
+			require.NoError(t, handlers.AttachLineAnchor(gist, comment, tc.anchor))
+			require.Equal(t, tc.anchor, comment.LineAnchor())
+			require.Equal(t, blobHashes[tc.anchor.FileName], *comment.BlobHash)
+			require.Equal(t, tc.excerpt, *comment.Excerpt)
 		})
 	}
+
+	t.Run("LongExcerptIsCut", func(t *testing.T) {
+		comment := &db.GistComment{}
+		require.NoError(t, handlers.AttachLineAnchor(gist, comment, anchor("big.txt", sha, 1, 1000)))
+		require.Len(t, *comment.Excerpt, 4096)
+		require.True(t, strings.HasPrefix(bigFile, *comment.Excerpt))
+	})
+
+	t.Run("LongExcerptIsCutBetweenCharacters", func(t *testing.T) {
+		comment := &db.GistComment{}
+		require.NoError(t, handlers.AttachLineAnchor(gist, comment, anchor("wide.txt", sha, 1, 1)))
+		// 4096 bytes would end inside the 1366th three-byte character
+		require.Equal(t, strings.Repeat("中", 1365), *comment.Excerpt)
+	})
 
 	for name, invalid := range map[string]*db.LineAnchor{
 		"NoFileName":          anchor("", sha, 1, 1),
@@ -69,7 +101,9 @@ func TestValidateLineAnchor(t *testing.T) {
 		"CsvFile":             anchor("data.csv", sha, 1, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.ErrorIs(t, handlers.ValidateLineAnchor(gist, invalid), handlers.ErrInvalidLineAnchor)
+			comment := &db.GistComment{}
+			require.ErrorIs(t, handlers.AttachLineAnchor(gist, comment, invalid), handlers.ErrInvalidLineAnchor)
+			require.Nil(t, comment.LineAnchor())
 		})
 	}
 }

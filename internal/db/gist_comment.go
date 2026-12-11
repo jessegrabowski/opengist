@@ -14,7 +14,9 @@ import (
 // stored in the database only, not in the gist's git repository, and are
 // removed along with their gist or their author. A comment either has all of
 // FileName, CommitSha, LineStart and LineEnd, anchoring it to a range of lines
-// of a file at a commit, or none of them.
+// of a file at a commit, or none of them. An anchored comment also keeps the
+// file's BlobHash and an Excerpt of the commented lines at that commit, which
+// stay readable after the commit is gone.
 type GistComment struct {
 	ID        uint `gorm:"primaryKey"`
 	GistID    uint `gorm:"index"`
@@ -25,6 +27,8 @@ type GistComment struct {
 	CommitSha *string
 	LineStart *uint
 	LineEnd   *uint
+	BlobHash  *string
+	Excerpt   *string
 	CreatedAt int64
 	UpdatedAt int64
 }
@@ -66,6 +70,13 @@ func (comment *GistComment) SetLineAnchor(anchor LineAnchor) {
 	comment.CommitSha = &anchor.CommitSha
 	comment.LineStart = &anchor.LineStart
 	comment.LineEnd = &anchor.LineEnd
+}
+
+// SetAnchoredCode keeps the blob hash of the commented file and the text of
+// the commented lines.
+func (comment *GistComment) SetAnchoredCode(blobHash string, excerpt string) {
+	comment.BlobHash = &blobHash
+	comment.Excerpt = &excerpt
 }
 
 // GetComments returns every comment in scope posted on the gist, oldest

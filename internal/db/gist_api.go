@@ -134,7 +134,7 @@ func (c *GistCommit) ToAPI() types.GistCommit {
 // comment's User must be preloaded.
 func (comment *GistComment) ToAPI(baseURL string, gist *Gist) types.GistComment {
 	id := strconv.FormatUint(uint64(comment.ID), 10)
-	return types.GistComment{
+	out := types.GistComment{
 		ID:        comment.ID,
 		URL:       baseURL + "/api/gists/" + gist.Uuid + "/comments/" + id,
 		HTMLUrl:   baseURL + "/" + gist.User.Username + "/" + gist.Identifier() + "/comments/" + id,
@@ -143,4 +143,11 @@ func (comment *GistComment) ToAPI(baseURL string, gist *Gist) types.GistComment 
 		CreatedAt: time.Unix(comment.CreatedAt, 0).UTC(),
 		UpdatedAt: time.Unix(comment.UpdatedAt, 0).UTC(),
 	}
+	if anchor := comment.LineAnchor(); anchor != nil {
+		out.Path = &anchor.FileName
+		out.CommitID = &anchor.CommitSha
+		out.StartLine = &anchor.LineStart
+		out.Line = &anchor.LineEnd
+	}
+	return out
 }

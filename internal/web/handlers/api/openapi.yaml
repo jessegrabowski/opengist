@@ -609,11 +609,17 @@ paths:
 
         `body` is Markdown, rendered on the gist page the same way as Markdown
         files. It must not be blank and is limited to 3000 characters.
+
+        To attach the comment to lines of a file, also send `path`,
+        `commit_id` and `line`, and `start_line` for a range. The commit must
+        be a full sha of the gist, and the lines must be numbered lines that the
+        gist page shows for that file at that commit: Markdown, CSV, mermaid,
+        notebook, image and binary files have none. Other lines return `422`.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/GistCommentRequest" }
+            schema: { $ref: "#/components/schemas/GistCommentCreateRequest" }
       responses:
         "201":
           description: The created comment.
@@ -666,6 +672,9 @@ paths:
 
         Replaces the body of a comment. Only the author of the comment can
         edit it, and not while the gist is archived; both cases return `403`.
+
+        The lines a comment is attached to cannot change: `path`, `commit_id`,
+        `start_line` and `line` in the request body are ignored.
       requestBody:
         required: true
         content:
@@ -1147,17 +1156,52 @@ components:
         body:
           type: string
           description: Markdown content of the comment.
+        path:
+          type: [string, "null"]
+          description: File the comment is attached to, or null for a comment on the whole gist.
+        commit_id:
+          type: [string, "null"]
+          description: Full sha of the commit the commented lines belong to, or null for a comment on the whole gist.
+        start_line:
+          type: [integer, "null"]
+          description: First commented line, or null for a comment on the whole gist.
+        line:
+          type: [integer, "null"]
+          description: Last commented line, or null for a comment on the whole gist.
         user: { $ref: "#/components/schemas/SimpleUser" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
     GistCommentRequest:
       type: object
-      description: Request body for creating or updating a comment.
+      description: Request body for updating a comment.
       properties:
         body:
           type: string
           description: Markdown content of the comment. Must not be blank; at most 3000 characters.
+      required: [body]
+
+    GistCommentCreateRequest:
+      type: object
+      description: Request body for creating a comment, on the whole gist or on lines of a file.
+      properties:
+        body:
+          type: string
+          description: Markdown content of the comment. Must not be blank; at most 3000 characters.
+        path:
+          type: string
+          description: File to attach the comment to. Requires `commit_id` and `line`.
+        commit_id:
+          type: string
+          description: Full sha of the commit the lines belong to.
+        start_line:
+          type: integer
+          minimum: 1
+          description: First commented line. Defaults to `line`.
+        line:
+          type: integer
+          minimum: 1
+          description: Last commented line.
       required: [body]
 
     GistCreateFileInput:

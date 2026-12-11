@@ -106,6 +106,86 @@ func TestCreateComment_API(t *testing.T) {
 		}
 	})
 
+	t.Run("LineAnchor", func(t *testing.T) {
+		ownerWrite := apiTokenFor(t, s, "owner", db.ReadWritePermission)
+		var lines types.Gist
+		s.APIRequestUnmarshal(t, "POST", "/api/gists", ownerWrite, map[string]interface{}{
+			"title":      "Lines",
+			"visibility": "public",
+			"files":      fileMap{"main.py": {"content": "a = 1\nb = 2\nc = 3"}, "notes.md": {"content": "# Notes"}},
+		}, &lines, 201)
+		sha := lines.Commits[0].Version
+		uri := "/api/gists/" + lines.ID + "/comments"
+
+		t.Run("Range", func(t *testing.T) {
+			var c types.GistComment
+			s.APIRequestUnmarshal(t, "POST", uri, otherWrite, map[string]interface{}{
+				"body": "On these lines", "path": "main.py", "commit_id": sha, "start_line": 2, "line": 3,
+			}, &c, 201)
+			require.Equal(t, "main.py", *c.Path)
+			require.Equal(t, sha, *c.CommitID)
+			require.Equal(t, uint(2), *c.StartLine)
+			require.Equal(t, uint(3), *c.Line)
+
+			var got types.GistComment
+			s.APIRequestUnmarshal(t, "GET", commentURI(lines.ID, c.ID), "", nil, &got, 200)
+			require.Equal(t, c, got)
+		})
+
+		t.Run("StartLineDefaultsToLine", func(t *testing.T) {
+			var c types.GistComment
+			s.APIRequestUnmarshal(t, "POST", uri, otherWrite, map[string]interface{}{
+				"body": "On this line", "path": "main.py", "commit_id": sha, "line": 1,
+			}, &c, 201)
+			require.Equal(t, uint(1), *c.StartLine)
+			require.Equal(t, uint(1), *c.Line)
+		})
+
+		t.Run("Invalid", func(t *testing.T) {
+			var before types.Gist
+			s.APIRequestUnmarshal(t, "GET", "/api/gists/"+lines.ID, "", nil, &before, 200)
+
+			for name, body := range map[string]map[string]interface{}{
+				"PastLastLine":   {"body": "hi", "path": "main.py", "commit_id": sha, "line": 4},
+				"ShortSha":       {"body": "hi", "path": "main.py", "commit_id": sha[:7], "line": 1},
+				"UnknownFile":    {"body": "hi", "path": "other.py", "commit_id": sha, "line": 1},
+				"MarkdownFile":   {"body": "hi", "path": "notes.md", "commit_id": sha, "line": 1},
+				"PathOnly":       {"body": "hi", "path": "main.py"},
+				"StartLineOnly":  {"body": "hi", "path": "main.py", "commit_id": sha, "start_line": 1},
+				"EndBeforeStart": {"body": "hi", "path": "main.py", "commit_id": sha, "start_line": 3, "line": 2},
+				"NegativeLine":   {"body": "hi", "path": "main.py", "commit_id": sha, "line": -1},
+				"StartLineZero":  {"body": "hi", "path": "main.py", "commit_id": sha, "start_line": 0, "line": 2},
+				"SymbolicRef":    {"body": "hi", "path": "main.py", "commit_id": "HEAD", "line": 1},
+				"LineOnly":       {"body": "hi", "line": 1},
+				"CommitOnly":     {"body": "hi", "commit_id": sha},
+			} {
+				t.Run(name, func(t *testing.T) {
+					s.APIRequest(t, "POST", uri, otherWrite, body, 422)
+				})
+			}
+
+			var after types.Gist
+			s.APIRequestUnmarshal(t, "GET", "/api/gists/"+lines.ID, "", nil, &after, 200)
+			require.Equal(t, before.CommentCount, after.CommentCount)
+		})
+
+		t.Run("EarlierCommit", func(t *testing.T) {
+			var edited types.Gist
+			s.APIRequestUnmarshal(t, "PATCH", "/api/gists/"+lines.ID, ownerWrite, map[string]interface{}{
+				"files": fileMap{"main.py": {"content": "a = 1"}},
+			}, &edited, 200)
+			newSha := edited.Commits[0].Version
+			require.NotEqual(t, sha, newSha)
+
+			s.APIRequest(t, "POST", uri, otherWrite, map[string]interface{}{
+				"body": "Gone at HEAD", "path": "main.py", "commit_id": sha, "line": 3,
+			}, 201)
+			s.APIRequest(t, "POST", uri, otherWrite, map[string]interface{}{
+				"body": "Gone at HEAD", "path": "main.py", "commit_id": newSha, "line": 3,
+			}, 422)
+		})
+	})
+
 	t.Run("PrivateGist", func(t *testing.T) {
 		_, gPriv, _, _ := s.CreateGistAs(t, "owner", "2")
 		s.APIRequest(t, "POST", "/api/gists/"+gPriv.Uuid+"/comments", otherWrite, map[string]string{"body": "hi"}, 404)
@@ -162,6 +242,11 @@ func TestListAndGetComments_API(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &list))
 		require.Len(t, list, 2)
 		require.Equal(t, []uint{general.ID, lineComment.ID}, []uint{list[0].ID, list[1].ID})
+		require.Nil(t, list[0].Path)
+		require.Equal(t, "file.txt", *list[1].Path)
+		require.Equal(t, sha, *list[1].CommitID)
+		require.Equal(t, uint(1), *list[1].StartLine)
+		require.Equal(t, uint(1), *list[1].Line)
 		require.Equal(t, "2", w.Header().Get("X-Total"))
 	})
 
@@ -220,6 +305,38 @@ func TestUpdateComment_API(t *testing.T) {
 		var got types.GistComment
 		s.APIRequestUnmarshal(t, "GET", commentURI(g.Uuid, c.ID), "", nil, &got, 200)
 		require.Equal(t, "second version", got.Body)
+	})
+
+	t.Run("LinesCannotChange", func(t *testing.T) {
+		sha, err := g.ResolveRevision("HEAD")
+		require.NoError(t, err)
+		var anchored types.GistComment
+		s.APIRequestUnmarshal(t, "POST", "/api/gists/"+g.Uuid+"/comments", otherWrite, map[string]interface{}{
+			"body": "on file.txt", "path": "file.txt", "commit_id": sha, "line": 1,
+		}, &anchored, 201)
+
+		var updated types.GistComment
+		s.APIRequestUnmarshal(t, "PATCH", commentURI(g.Uuid, anchored.ID), otherWrite, map[string]interface{}{
+			"body": "on otherfile.txt now?", "path": "otherfile.txt", "commit_id": sha, "line": 1,
+		}, &updated, 200)
+		require.Equal(t, "on otherfile.txt now?", updated.Body)
+		require.Equal(t, "file.txt", *updated.Path)
+
+		var got types.GistComment
+		s.APIRequestUnmarshal(t, "GET", commentURI(g.Uuid, anchored.ID), "", nil, &got, 200)
+		require.Equal(t, updated, got)
+	})
+
+	t.Run("LineFieldsIgnored", func(t *testing.T) {
+		sha, err := g.ResolveRevision("HEAD")
+		require.NoError(t, err)
+
+		var updated types.GistComment
+		s.APIRequestUnmarshal(t, "PATCH", commentURI(g.Uuid, c.ID), otherWrite, map[string]interface{}{
+			"body": "on a line now?", "path": "file.txt", "commit_id": sha, "line": 1,
+		}, &updated, 200)
+		require.Equal(t, "on a line now?", updated.Body)
+		require.Nil(t, updated.Path)
 	})
 
 	t.Run("ArchivedGist", func(t *testing.T) {

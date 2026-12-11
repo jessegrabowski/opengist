@@ -8,6 +8,7 @@ import (
 
 	"github.com/thomiceli/opengist/internal/db"
 	"github.com/thomiceli/opengist/internal/web/context"
+	"github.com/thomiceli/opengist/internal/web/handlers"
 	"github.com/thomiceli/opengist/internal/web/handlers/api/v1/types"
 )
 
@@ -68,8 +69,10 @@ func GetComment(ctx *context.Context) error {
 
 // CreateComment handles POST /api/gists/:uuid/comments.
 // Posts a comment as the authenticated caller on any gist they can see.
-// Body: {"body": "<markdown>"}. Returns 201 with the comment and a
-// `Location` header; an empty or too long body → 422, an archived gist → 403.
+// Body: {"body": "<markdown>"}, plus `path`, `commit_id`, `line` and an
+// optional `start_line` to attach it to lines of a file. Returns 201 with the
+// comment and a `Location` header; an empty or too long body or lines the
+// gist page does not show → 422, an archived gist → 403.
 func CreateComment(ctx *context.Context) error {
 	g, err := lookupGistByUUID(ctx, ctx.Param("uuid"))
 	if err != nil {
@@ -89,6 +92,15 @@ func CreateComment(ctx *context.Context) error {
 		UserID:  ctx.User.ID,
 		Content: dto.Content,
 	}
+	if anchor := dto.LineAnchor(); anchor != nil {
+		err := handlers.ValidateLineAnchor(g, anchor)
+		if errors.Is(err, handlers.ErrInvalidLineAnchor) {
+			return ctx.ErrorJson(422, err.Error(), nil)
+		} else if err != nil {
+			return ctx.ErrorJson(500, "failed to validate comment lines", err)
+		}
+		c.SetLineAnchor(*anchor)
+	}
 	if err := c.Create(); err != nil {
 		return ctx.ErrorJson(500, "failed to create comment", err)
 	}
@@ -101,9 +113,10 @@ func CreateComment(ctx *context.Context) error {
 }
 
 // UpdateComment handles PATCH /api/gists/:uuid/comments/:id.
-// Replaces the comment's body. Only the comment's author can edit it (403
-// otherwise, the comment being visible); an archived gist → 403, an empty or
-// too long body → 422.
+// Replaces the comment's body. The lines it is attached to cannot change, so
+// line fields in the request are ignored. Only the comment's author can edit
+// it (403 otherwise, the comment being visible); an archived gist → 403, an
+// empty or too long body → 422.
 func UpdateComment(ctx *context.Context) error {
 	g, err := lookupGistByUUID(ctx, ctx.Param("uuid"))
 	if err != nil {
@@ -179,7 +192,16 @@ func bindCommentInput(ctx *context.Context) (*db.GistCommentDTO, error) {
 	if err := ctx.Bind(&req); err != nil {
 		return nil, ctx.ErrorJson(422, "could not bind data", nil)
 	}
-	dto := &db.GistCommentDTO{Content: req.Body}
+	dto := &db.GistCommentDTO{
+		Content:   req.Body,
+		FileName:  req.Path,
+		CommitSha: req.CommitID,
+		LineStart: req.Line,
+		LineEnd:   req.Line,
+	}
+	if req.StartLine != nil {
+		dto.LineStart = *req.StartLine
+	}
 	dto.Normalize()
 	if err := ctx.Validate(dto); err != nil {
 		return nil, ctx.ErrorJson(422, err.Error(), nil)

@@ -224,6 +224,8 @@ func (s *Server) registerRoutes() {
 			sC.GET("/comments/:id", gist.CommentPermalink, commentsEnabled)
 			sC.POST("/comments/:id/edit", gist.EditComment, logged, commentsEnabled, notArchived)
 			sC.POST("/comments/:id/delete", gist.DeleteComment, logged, commentsEnabled)
+			sC.POST("/comments/:id/resolve", gist.ResolveComment, logged, commentsEnabled, notArchived)
+			sC.POST("/comments/:id/unresolve", gist.UnresolveComment, logged, commentsEnabled, notArchived)
 		}
 	}
 

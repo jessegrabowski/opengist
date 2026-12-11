@@ -18,23 +18,24 @@ import (
 // of a file at a commit, or none of them. An anchored comment also keeps the
 // file's BlobHash and an Excerpt of the commented lines at that commit, which
 // stay readable after the commit is gone. An anchored comment that is not a
-// reply roots a thread: other comments reply to it through ParentID. Replies
-// have no anchor of their own.
+// reply roots a thread: other comments reply to it through ParentID, and it
+// can be resolved. Replies have no anchor of their own.
 type GistComment struct {
-	ID        uint `gorm:"primaryKey"`
-	GistID    uint `gorm:"index"`
-	UserID    uint `gorm:"index"`
-	User      User `validate:"-"`
-	Content   string
-	FileName  *string
-	CommitSha *string
-	LineStart *uint
-	LineEnd   *uint
-	BlobHash  *string
-	Excerpt   *string
-	ParentID  *uint `gorm:"index"`
-	CreatedAt int64
-	UpdatedAt int64
+	ID         uint `gorm:"primaryKey"`
+	GistID     uint `gorm:"index"`
+	UserID     uint `gorm:"index"`
+	User       User `validate:"-"`
+	Content    string
+	FileName   *string
+	CommitSha  *string
+	LineStart  *uint
+	LineEnd    *uint
+	BlobHash   *string
+	Excerpt    *string
+	ParentID   *uint `gorm:"index"`
+	ResolvedAt *int64
+	CreatedAt  int64
+	UpdatedAt  int64
 }
 
 // LineAnchor is a range of lines of a file at a commit, which a comment can
@@ -84,9 +85,25 @@ func (comment *GistComment) SetAnchoredCode(blobHash string, excerpt string) {
 }
 
 // IsThreadRoot reports whether the comment roots a thread that can be replied
-// to: a line comment that is not a reply.
+// to and resolved: a line comment that is not a reply.
 func (comment *GistComment) IsThreadRoot() bool {
 	return comment.ParentID == nil && comment.LineAnchor() != nil
+}
+
+// IsResolved reports whether the thread the comment roots is resolved.
+func (comment *GistComment) IsResolved() bool {
+	return comment.ResolvedAt != nil
+}
+
+// SetResolved resolves or reopens the thread the comment roots. It does not
+// mark the comment as edited.
+func (comment *GistComment) SetResolved(resolved bool) error {
+	comment.ResolvedAt = nil
+	if resolved {
+		now := time.Now().Unix()
+		comment.ResolvedAt = &now
+	}
+	return db.Model(comment).UpdateColumn("resolved_at", comment.ResolvedAt).Error
 }
 
 // GetReplies returns the replies to the comments rootIDs posted on the gist,

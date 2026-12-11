@@ -124,6 +124,38 @@ func EditComment(ctx *context.Context) error {
 	return redirectToComment(ctx, gist, comment)
 }
 
+// ResolveComment resolves the thread a line comment roots. Any logged-in user
+// can.
+func ResolveComment(ctx *context.Context) error {
+	return setResolved(ctx, true)
+}
+
+// UnresolveComment reopens the thread a line comment roots. Any logged-in user
+// can.
+func UnresolveComment(ctx *context.Context) error {
+	return setResolved(ctx, false)
+}
+
+// setResolved resolves or reopens the thread rooted by the comment of the :id
+// route param, and redirects to it.
+func setResolved(ctx *context.Context, resolved bool) error {
+	gist := ctx.GetData("gist").(*db.Gist)
+
+	comment, err := getComment(ctx, gist)
+	if err != nil {
+		return err
+	}
+	if !comment.IsThreadRoot() {
+		ctx.AddFlash(ctx.Tr("validation.invalid-comment-resolve"), "error")
+		return redirectToComment(ctx, gist, comment)
+	}
+
+	if err = comment.SetResolved(resolved); err != nil {
+		return ctx.ErrorRes(500, "Error resolving comment", err)
+	}
+	return redirectToComment(ctx, gist, comment)
+}
+
 // DeleteComment removes a comment, with its replies. Its author, the gist
 // owner and admins can.
 func DeleteComment(ctx *context.Context) error {
@@ -193,7 +225,8 @@ func getComment(ctx *context.Context, gist *db.Gist) (*db.GistComment, error) {
 
 // redirectToComment redirects to the comment on the gist page if it is one of
 // the last comments shown there, or else on the page of the comments page
-// listing it.
+// listing it. A comment of a resolved thread is hidden in it, so the redirect
+// goes to the thread instead.
 func redirectToComment(ctx *context.Context, gist *db.Gist, comment *db.GistComment) error {
 	root, err := threadRoot(gist, comment)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -207,6 +240,9 @@ func redirectToComment(ctx *context.Context, gist *db.Gist, comment *db.GistComm
 	}
 
 	anchor := "#comment-" + strconv.FormatUint(uint64(comment.ID), 10)
+	if root.IsResolved() {
+		anchor = "#thread-" + strconv.FormatUint(uint64(root.ID), 10)
+	}
 	if page == 0 {
 		return ctx.RedirectTo(gistUrl(gist) + anchor)
 	}

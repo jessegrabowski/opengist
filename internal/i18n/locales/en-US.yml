@@ -102,6 +102,10 @@ gist.comments.for: Comments for %s
 gist.comments.outdated: Outdated
 gist.comments.comment-on-lines: Comment on selected lines
 gist.comments.reply: Reply
+gist.comments.resolve: Resolve thread
+gist.comments.unresolve: Reopen thread
+gist.comments.resolved: Resolved
+gist.comments.show-resolved: Show thread
 
 gist.list.joined: Joined
 gist.list.all: All gists
@@ -471,5 +475,6 @@ validation.invalid-gist-topics: Invalid gist topics, they must start with a lett
 validation.invalid-expiration-date: Invalid expiration date, it must be a valid date in the future
 validation.invalid-comment-lines: The commented lines do not exist in this file at this revision
 validation.invalid-comment-reply: Replies can only be posted to a line comment that is not itself a reply
+validation.invalid-comment-resolve: Only a line comment that is not itself a reply can be resolved
 
 html.title.admin-panel: Admin panel

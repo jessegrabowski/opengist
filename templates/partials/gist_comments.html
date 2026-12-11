@@ -46,14 +46,23 @@
 {{ end }}
 {{ end }}
 
-{{/* A comment, .comment, with the replies to it and the form to reply when it
-     roots a thread. .page and .inline are as in gist_comment. */}}
+{{/* A comment, .comment, with the replies to it when it roots a thread, the
+     form to reply and the button to resolve or reopen the thread. A resolved
+     thread is collapsed to a bar that shows it. .page and .inline are as in
+     gist_comment. */}}
 {{ define "gist_thread" }}
 {{ $comment := .comment }}
 {{ $page := .page }}
 {{ $inline := .inline }}
-<div class="comment-thread space-y-2">
-    <div class="thread-body space-y-2">
+<div id="thread-{{ $comment.ID }}" class="comment-thread space-y-2">
+    {{ if $comment.IsResolved }}
+    <div class="comment-resolved bg-muted/40 flex items-center gap-2 rounded-lg border px-4 py-2 text-sm">
+        <span class="badge-secondary">{{ $page.locale.Tr "gist.comments.resolved" }}</span>
+        {{ with $comment.LineAnchor }}<span class="text-muted-foreground font-mono">{{ .FileName }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }}</span>{{ end }}
+        <button type="button" class="btn-sm-ghost ml-auto" _="on click toggle .hidden on next .thread-body">{{ $page.locale.Tr "gist.comments.show-resolved" }}</button>
+    </div>
+    {{ end }}
+    <div class="thread-body space-y-2{{ if $comment.IsResolved }} hidden{{ end }}">
         {{ template "gist_comment" (dict "comment" $comment "page" $page "inline" $inline) }}
         {{ range $reply := $comment.Replies }}
         <div class="comment-reply ml-6">{{ template "gist_comment" (dict "comment" $reply "page" $page "inline" $inline) }}</div>
@@ -62,6 +71,10 @@
         <div class="ml-6 space-y-2">
             <div class="flex items-center gap-2">
                 <button type="button" class="btn-sm-outline" _="on click toggle .hidden on #comment-reply-{{ $comment.ID }}">{{ $page.locale.Tr "gist.comments.reply" }}</button>
+                <form method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/{{ if $comment.IsResolved }}unresolve{{ else }}resolve{{ end }}" hx-boost="false" class="inline-flex">
+                    {{ $page.csrfHtml }}
+                    <button type="submit" class="btn-sm-ghost">{{ if $comment.IsResolved }}{{ $page.locale.Tr "gist.comments.unresolve" }}{{ else }}{{ $page.locale.Tr "gist.comments.resolve" }}{{ end }}</button>
+                </form>
             </div>
             <form id="comment-reply-{{ $comment.ID }}" method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments" hx-boost="false" class="bg-card hidden space-y-3 rounded-lg border p-4">
                 {{ $page.csrfHtml }}

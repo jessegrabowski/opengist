@@ -976,6 +976,55 @@ func TestCommentThreads(t *testing.T) {
 		requireNbComments(t, username, identifier, 3)
 	})
 
+	t.Run("AnyUserCanResolve", func(t *testing.T) {
+		s.Login(t, "bob")
+		s.Request(t, "POST", commentPath(username, identifier, root)+"/resolve", nil, 302)
+
+		body := getBody(t)
+		require.Contains(t, body, `class="comment-resolved`)
+		require.Contains(t, body, `class="thread-body space-y-2 hidden"`)
+		resolved, err := db.GetGistComment(gist.ID, root.ID)
+		require.NoError(t, err)
+		require.True(t, resolved.IsResolved())
+		require.False(t, resolved.IsEdited())
+
+		s.Request(t, "POST", commentPath(username, identifier, root)+"/unresolve", nil, 302)
+		require.NotContains(t, getBody(t), `class="comment-resolved`)
+	})
+
+	t.Run("LinksIntoResolvedThreadGoToTheThread", func(t *testing.T) {
+		s.Login(t, "bob")
+		threadAnchor := gistPath + "#thread-" + strconv.FormatUint(uint64(root.ID), 10)
+		resp := s.Request(t, "POST", commentPath(username, identifier, root)+"/resolve", nil, 302)
+		require.Equal(t, threadAnchor, resp.Header.Get("Location"))
+		require.Contains(t, getBody(t), `id="thread-`+strconv.FormatUint(uint64(root.ID), 10)+`"`)
+
+		replies, err := gist.GetReplies([]uint{root.ID})
+		require.NoError(t, err)
+		resp = s.Request(t, "GET", commentPath(username, identifier, replies[root.ID][0]), nil, 302)
+		require.Equal(t, threadAnchor, resp.Header.Get("Location"))
+
+		s.Request(t, "POST", commentPath(username, identifier, root)+"/unresolve", nil, 302)
+	})
+
+	t.Run("OnlyThreadsCanBeResolved", func(t *testing.T) {
+		s.Login(t, "bob")
+		resp := s.Request(t, "POST", commentPath(username, identifier, wholeGist)+"/resolve", nil, 302)
+		require.Contains(t, flashOf(t, resp), "Only a line comment that is not itself a reply can be resolved")
+		notResolved, err := db.GetGistComment(gist.ID, wholeGist.ID)
+		require.NoError(t, err)
+		require.False(t, notResolved.IsResolved())
+	})
+
+	t.Run("LoggedOutCannotResolve", func(t *testing.T) {
+		s.Logout()
+		resp := s.Request(t, "POST", commentPath(username, identifier, root)+"/resolve", nil, 302)
+		require.Equal(t, "/-/all", resp.Header.Get("Location"))
+		resolved, err := db.GetGistComment(gist.ID, root.ID)
+		require.NoError(t, err)
+		require.False(t, resolved.IsResolved())
+	})
+
 	t.Run("DeletingTheRootDeletesItsReplies", func(t *testing.T) {
 		s.Login(t, "thomas")
 		reply(root.ID, "A second reply", 302)
@@ -1002,6 +1051,7 @@ func TestCommentThreads(t *testing.T) {
 		s.Request(t, "POST", gistPath+"/archive", nil, 302)
 		s.Login(t, "bob")
 		reply(another.ID, "Too late", 403)
+		s.Request(t, "POST", commentPath(username, identifier, another)+"/resolve", nil, 403)
 		require.NotContains(t, getBody(t), `id="comment-reply-`)
 	})
 }

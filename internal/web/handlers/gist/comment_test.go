@@ -19,7 +19,7 @@ func postComment(t *testing.T, s *webtest.Server, username, identifier, content 
 
 	gist, err := db.GetGist(username, identifier)
 	require.NoError(t, err)
-	comments, err := gist.GetComments()
+	comments, err := gist.GetComments(db.AllComments)
 	require.NoError(t, err)
 	if len(comments) == 0 {
 		return nil
@@ -55,7 +55,7 @@ func TestCreateComment(t *testing.T) {
 
 		gist, err := db.GetGist(username, identifier)
 		require.NoError(t, err)
-		comments, err := gist.GetComments()
+		comments, err := gist.GetComments(db.AllComments)
 		require.NoError(t, err)
 		require.Len(t, comments, 1)
 		require.Equal(t, "**Nice** gist!\nThanks", comments[0].Content)
@@ -146,7 +146,7 @@ func TestCreateComment(t *testing.T) {
 		require.NoError(t, err)
 
 		s.Login(t, "alice")
-		s.Request(t, "POST", "/"+username+"/"+identifier+"/comments", url.Values{
+		resp := s.Request(t, "POST", "/"+username+"/"+identifier+"/comments", url.Values{
 			"content":    {"On this line"},
 			"file_name":  {"file.txt"},
 			"commit_sha": {sha},
@@ -154,10 +154,24 @@ func TestCreateComment(t *testing.T) {
 			"line_end":   {"1"},
 		}, 302)
 
-		comments, err := gist.GetComments()
+		comments, err := gist.GetComments(db.AllComments)
 		require.NoError(t, err)
 		require.Len(t, comments, 1)
 		require.Equal(t, &db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1}, comments[0].LineAnchor())
+
+		gistPath := "/" + username + "/" + identifier
+		commentAnchor := "#comment-" + strconv.FormatUint(uint64(comments[0].ID), 10)
+		require.Equal(t, gistPath+commentAnchor, resp.Header.Get("Location"))
+		resp = s.Request(t, "GET", commentPath(username, identifier, comments[0]), nil, 302)
+		require.Equal(t, gistPath+commentAnchor, resp.Header.Get("Location"))
+
+		resp = s.Request(t, "GET", gistPath, nil, 200)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Contains(t, string(body), "On code")
+		require.Contains(t, string(body), `id="`+commentAnchor[1:]+`"`)
+		require.Contains(t, string(body), `href="/`+username+"/"+identifier+"/rev/"+sha+`#file-file-txt-1"`)
+		require.Contains(t, string(body), "file.txt:1 @ "+sha[:7])
 	})
 
 	t.Run("InvalidLineAnchor", func(t *testing.T) {
@@ -200,6 +214,37 @@ func TestCreateComment(t *testing.T) {
 		}, 302)
 		require.Equal(t, "/"+username+"/"+identifier+"#comments", resp.Header.Get("Location"))
 		requireNbComments(t, username, identifier, 0)
+	})
+
+	t.Run("LineRangeLabel", func(t *testing.T) {
+		s.Login(t, "thomas")
+		resp := s.Request(t, "POST", "/", url.Values{
+			"title":   {"Range"},
+			"name":    {"main.py"},
+			"content": {"a = 1\nb = 2\nc = 3"},
+			"private": {"0"},
+		}, 302)
+		gistPath := resp.Header.Get("Location")
+		location := strings.Split(strings.TrimPrefix(gistPath, "/"), "/")
+		gist, err := db.GetGist(location[0], location[1])
+		require.NoError(t, err)
+		sha, err := gist.ResolveRevision("HEAD")
+		require.NoError(t, err)
+
+		s.Login(t, "alice")
+		s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":    {"On these lines"},
+			"file_name":  {"main.py"},
+			"commit_sha": {sha},
+			"line_start": {"2"},
+			"line_end":   {"3"},
+		}, 302)
+
+		resp = s.Request(t, "GET", gistPath, nil, 200)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		require.Contains(t, string(body), "main.py:2-3 @ "+sha[:7])
+		require.Contains(t, string(body), "/rev/"+sha+`#file-main-py-2"`)
 	})
 
 	t.Run("ArchivedGist", func(t *testing.T) {
@@ -346,6 +391,29 @@ func TestDeleteComment(t *testing.T) {
 		// already deleted
 		s.Request(t, "POST", commentPath(username, identifier, comment)+"/delete", nil, 404)
 		requireNbComments(t, username, identifier, 1)
+	})
+
+	t.Run("LineComment", func(t *testing.T) {
+		_, gist, username, identifier := s.CreateGist(t, "0")
+		sha, err := gist.ResolveRevision("HEAD")
+		require.NoError(t, err)
+
+		s.Login(t, "alice")
+		s.Request(t, "POST", "/"+username+"/"+identifier+"/comments", url.Values{
+			"content":    {"On this line"},
+			"file_name":  {"file.txt"},
+			"commit_sha": {sha},
+			"line_start": {"1"},
+			"line_end":   {"1"},
+		}, 302)
+		comments, err := gist.GetComments(db.AnchoredComments)
+		require.NoError(t, err)
+		require.Len(t, comments, 1)
+		requireNbComments(t, username, identifier, 1)
+
+		resp := s.Request(t, "POST", commentPath(username, identifier, comments[0])+"/delete", nil, 302)
+		require.Equal(t, "/"+username+"/"+identifier+"#comments", resp.Header.Get("Location"))
+		requireNbComments(t, username, identifier, 0)
 	})
 
 	t.Run("GistOwner", func(t *testing.T) {

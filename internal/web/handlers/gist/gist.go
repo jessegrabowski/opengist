@@ -51,6 +51,12 @@ func GistIndex(ctx *context.Context) error {
 			ctx.SetData("moreComments", true)
 		}
 		ctx.SetData("comments", render.RenderComments(comments))
+
+		lineComments, err := gist.GetComments(db.AnchoredComments)
+		if err != nil {
+			return ctx.ErrorRes(500, "Error fetching line comments", err)
+		}
+		ctx.SetData("lineComments", render.RenderComments(lineComments))
 	}
 
 	ctx.SetData("page", "code")

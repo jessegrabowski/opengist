@@ -8,6 +8,13 @@
         <span class="badge-secondary">{{ .gist.NbComments }}</span>
     </h2>
 
+    {{ if .lineComments }}
+    <h3 class="text-sm font-semibold">{{ .locale.Tr "gist.comments.on-code" }}</h3>
+    {{ range $comment := .lineComments }}
+    {{ template "gist_comment" (dict "comment" $comment "page" $) }}
+    {{ end }}
+    {{ end }}
+
     {{ if .moreComments }}
     <div class="flex justify-center">
         <a href="{{ .c.ExternalUrl }}/{{ .gist.User.Username }}/{{ .gist.Identifier }}/comments" class="btn-sm-outline">{{ .locale.Tr "gist.comments.view-more" }}</a>
@@ -66,6 +73,7 @@
             {{ if eq $comment.UserID $page.gist.UserID }}<span class="badge-outline">{{ $page.locale.Tr "gist.comments.owner" }}</span>{{ end }}
             <a href="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}" hx-boost="false" class="text-muted-foreground hover:underline" title="{{ humanDate $comment.CreatedAt }}">{{ $page.locale.Tr "gist.comments.commented" }} {{ $comment.CreatedAt | humanTimeDiff }}</a>
             {{ if $comment.IsEdited }}<span class="text-muted-foreground" title="{{ humanDate $comment.UpdatedAt }}">· {{ $page.locale.Tr "gist.comments.edited" }}</span>{{ end }}
+            {{ with $comment.LineAnchor }}<a href="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/rev/{{ .CommitSha }}#file-{{ slug .FileName }}-{{ .LineStart }}" class="text-muted-foreground font-mono hover:underline">{{ .FileName }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }} @ {{ .ShortSha }}</a>{{ end }}
         </div>
 
         {{ if $page.userLogged }}

@@ -188,8 +188,12 @@ func redirectToComment(ctx *context.Context, gist *db.Gist, comment *db.GistComm
 }
 
 // commentPage returns the page of the comments page listing the comment, or 0
-// if it is one of the last comments shown on the gist page.
+// if the gist page shows it: a line comment, or one of the last comments.
 func commentPage(gist *db.Gist, comment *db.GistComment) (int, error) {
+	if comment.LineAnchor() != nil {
+		return 0, nil
+	}
+
 	position, err := comment.Position(db.UnanchoredComments)
 	if err != nil {
 		return 0, err

@@ -38,6 +38,14 @@ type LineAnchor struct {
 	LineEnd   uint
 }
 
+// ShortSha returns the first 7 characters of the commit sha.
+func (anchor LineAnchor) ShortSha() string {
+	if len(anchor.CommitSha) < 7 {
+		return anchor.CommitSha
+	}
+	return anchor.CommitSha[:7]
+}
+
 // LineAnchor returns the lines the comment is attached to, or nil for a
 // comment on the whole gist.
 func (comment *GistComment) LineAnchor() *LineAnchor {
@@ -60,11 +68,11 @@ func (comment *GistComment) SetLineAnchor(anchor LineAnchor) {
 	comment.LineEnd = &anchor.LineEnd
 }
 
-// GetComments returns every comment posted on the gist, oldest first, with
-// their author preloaded.
-func (gist *Gist) GetComments() ([]*GistComment, error) {
+// GetComments returns every comment in scope posted on the gist, oldest
+// first, with their author preloaded.
+func (gist *Gist) GetComments(scope CommentScope) ([]*GistComment, error) {
 	var comments []*GistComment
-	err := db.Preload("User").
+	err := scope.apply(db.Preload("User")).
 		Where("gist_id = ?", gist.ID).
 		Order("created_at asc, id asc").
 		Find(&comments).Error
@@ -79,12 +87,16 @@ const (
 	// UnanchoredComments are the comments on the whole gist, which the bottom
 	// of the gist page and the comments page list.
 	UnanchoredComments
+	// AnchoredComments are the comments attached to lines of a file.
+	AnchoredComments
 )
 
 func (scope CommentScope) apply(query *gorm.DB) *gorm.DB {
 	switch scope {
 	case UnanchoredComments:
 		return query.Where("file_name IS NULL")
+	case AnchoredComments:
+		return query.Where("file_name IS NOT NULL")
 	case AllComments:
 		return query
 	}

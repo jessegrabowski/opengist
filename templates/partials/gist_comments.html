@@ -42,8 +42,40 @@
      the gist page and the comments page. */}}
 {{ define "gist_comment_list" }}
 {{ range $comment := .comments }}
-{{ template "gist_comment" (dict "comment" $comment "page" $) }}
+{{ template "gist_thread" (dict "comment" $comment "page" $) }}
 {{ end }}
+{{ end }}
+
+{{/* A comment, .comment, with the replies to it and the form to reply when it
+     roots a thread. .page and .inline are as in gist_comment. */}}
+{{ define "gist_thread" }}
+{{ $comment := .comment }}
+{{ $page := .page }}
+{{ $inline := .inline }}
+<div class="comment-thread space-y-2">
+    <div class="thread-body space-y-2">
+        {{ template "gist_comment" (dict "comment" $comment "page" $page "inline" $inline) }}
+        {{ range $reply := $comment.Replies }}
+        <div class="comment-reply ml-6">{{ template "gist_comment" (dict "comment" $reply "page" $page "inline" $inline) }}</div>
+        {{ end }}
+        {{ if and $comment.IsThreadRoot $page.userLogged (not $page.gist.Archived) }}
+        <div class="ml-6 space-y-2">
+            <div class="flex items-center gap-2">
+                <button type="button" class="btn-sm-outline" _="on click toggle .hidden on #comment-reply-{{ $comment.ID }}">{{ $page.locale.Tr "gist.comments.reply" }}</button>
+            </div>
+            <form id="comment-reply-{{ $comment.ID }}" method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments" hx-boost="false" class="bg-card hidden space-y-3 rounded-lg border p-4">
+                {{ $page.csrfHtml }}
+                <input type="hidden" name="parent_id" value="{{ $comment.ID }}" />
+                {{ template "gist_comment_editor" (dict "content" "" "locale" $page.locale) }}
+                <div class="flex items-center justify-end gap-2">
+                    <button type="button" class="btn-sm-outline" hx-post="{{ $page.c.ExternalUrl }}/preview" hx-target="previous .comment-preview">{{ $page.locale.Tr "gist.new.preview" }}</button>
+                    <button type="submit" class="btn-sm">{{ $page.locale.Tr "gist.comments.reply" }}</button>
+                </div>
+            </form>
+        </div>
+        {{ end }}
+    </div>
+</div>
 {{ end }}
 
 {{/* A comment, .comment, with the controls to edit and delete it, for the page

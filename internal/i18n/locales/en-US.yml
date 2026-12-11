@@ -100,6 +100,7 @@ gist.comments.no: No comments yet
 gist.comments.for: Comments for %s
 gist.comments.outdated: Outdated
 gist.comments.comment-on-lines: Comment on selected lines
+gist.comments.reply: Reply
 
 gist.list.joined: Joined
 gist.list.all: All gists
@@ -468,5 +469,6 @@ validation.invalid: Invalid %s
 validation.invalid-gist-topics: Invalid gist topics, they must start with a letter or number, consist of 50 characters or less, and can include hyphens
 validation.invalid-expiration-date: Invalid expiration date, it must be a valid date in the future
 validation.invalid-comment-lines: The commented lines do not exist in this file at this revision
+validation.invalid-comment-reply: Replies can only be posted to a line comment that is not itself a reply
 
 html.title.admin-panel: Admin panel

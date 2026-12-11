@@ -1,6 +1,7 @@
 package db
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -16,7 +17,9 @@ import (
 // FileName, CommitSha, LineStart and LineEnd, anchoring it to a range of lines
 // of a file at a commit, or none of them. An anchored comment also keeps the
 // file's BlobHash and an Excerpt of the commented lines at that commit, which
-// stay readable after the commit is gone.
+// stay readable after the commit is gone. An anchored comment that is not a
+// reply roots a thread: other comments reply to it through ParentID. Replies
+// have no anchor of their own.
 type GistComment struct {
 	ID        uint `gorm:"primaryKey"`
 	GistID    uint `gorm:"index"`
@@ -29,6 +32,7 @@ type GistComment struct {
 	LineEnd   *uint
 	BlobHash  *string
 	Excerpt   *string
+	ParentID  *uint `gorm:"index"`
 	CreatedAt int64
 	UpdatedAt int64
 }
@@ -79,6 +83,32 @@ func (comment *GistComment) SetAnchoredCode(blobHash string, excerpt string) {
 	comment.Excerpt = &excerpt
 }
 
+// IsThreadRoot reports whether the comment roots a thread that can be replied
+// to: a line comment that is not a reply.
+func (comment *GistComment) IsThreadRoot() bool {
+	return comment.ParentID == nil && comment.LineAnchor() != nil
+}
+
+// GetReplies returns the replies to the comments rootIDs posted on the gist,
+// oldest first, with their author preloaded, keyed by the comment they reply
+// to.
+func (gist *Gist) GetReplies(rootIDs []uint) (map[uint][]*GistComment, error) {
+	replies := map[uint][]*GistComment{}
+	if len(rootIDs) == 0 {
+		return replies, nil
+	}
+
+	var comments []*GistComment
+	err := db.Preload("User").
+		Where("gist_id = ? AND parent_id IN ?", gist.ID, rootIDs).
+		Order("created_at asc, id asc").
+		Find(&comments).Error
+	for _, comment := range comments {
+		replies[*comment.ParentID] = append(replies[*comment.ParentID], comment)
+	}
+	return replies, err
+}
+
 // GetComments returns every comment in scope posted on the gist, oldest
 // first, with their author preloaded.
 func (gist *Gist) GetComments(scope CommentScope) ([]*GistComment, error) {
@@ -110,9 +140,10 @@ func PlacedComments(blobHashes map[string]string) CommentScope {
 
 // UnplacedComments selects the comments on the whole gist and the line
 // comments placed at none of the revisions whose blob hashes are given, as in
-// PlacedComments.
+// PlacedComments. Replies are left out: they are shown with their thread.
 func UnplacedComments(blobHashesByRevision ...map[string]string) CommentScope {
 	return func(query *gorm.DB) *gorm.DB {
+		query = query.Where("parent_id IS NULL")
 		for _, blobHashes := range blobHashesByRevision {
 			condition, args := placedCondition(blobHashes)
 			query = query.Where("(file_name IS NULL OR blob_hash IS NULL OR NOT "+condition+")", args...)
@@ -203,7 +234,13 @@ func GetGistComment(gistID uint, commentID uint) (*GistComment, error) {
 	return comment, err
 }
 
-// Create inserts the comment and increments the gist's comment counter.
+// ErrThreadGone is returned by Create for a reply whose thread was deleted
+// before the reply was inserted.
+var ErrThreadGone = errors.New("the comment replied to no longer exists")
+
+// Create inserts the comment and increments the gist's comment counter. A
+// reply is inserted only while the comment it replies to still roots a
+// thread of the gist, or else Create returns ErrThreadGone.
 func (comment *GistComment) Create() error {
 	// Same instant for both, so a fresh comment is never reported as edited
 	now := time.Now().Unix()
@@ -213,6 +250,18 @@ func (comment *GistComment) Create() error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Omit(clause.Associations).Create(comment).Error; err != nil {
 			return err
+		}
+		if comment.ParentID != nil {
+			var roots int64
+			err := tx.Model(&GistComment{}).
+				Where("id = ? AND gist_id = ? AND parent_id IS NULL", *comment.ParentID, comment.GistID).
+				Count(&roots).Error
+			if err != nil {
+				return err
+			}
+			if roots == 0 {
+				return ErrThreadGone
+			}
 		}
 		return tx.Model(&Gist{}).
 			Where("id = ?", comment.GistID).
@@ -266,6 +315,7 @@ type GistCommentDTO struct {
 	CommitSha string `form:"commit_sha"`
 	LineStart uint   `form:"line_start"`
 	LineEnd   uint   `form:"line_end"`
+	ParentID  uint   `form:"parent_id"`
 }
 
 // LineAnchor returns the lines the comment is posted on, or nil when none of

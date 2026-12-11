@@ -7,10 +7,12 @@ import (
 	"github.com/thomiceli/opengist/internal/db"
 )
 
-// RenderedComment is a gist comment with its Markdown content rendered to HTML.
+// RenderedComment is a gist comment with its Markdown content rendered to HTML,
+// and, for a comment that roots a thread, the replies to it.
 type RenderedComment struct {
 	*db.GistComment
-	HTML string
+	HTML    string
+	Replies []*RenderedComment
 }
 
 // RenderComments renders the Markdown content of the comments, with the same

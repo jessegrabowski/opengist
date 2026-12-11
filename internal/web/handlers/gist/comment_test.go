@@ -3,6 +3,7 @@ package gist_test
 import (
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os/exec"
 	"slices"
@@ -28,6 +29,15 @@ func postComment(t *testing.T, s *webtest.Server, username, identifier, content 
 		return nil
 	}
 	return comments[len(comments)-1]
+}
+
+// getBodyWithCookie returns the body of the page at uri, requested with the
+// given cookie.
+func getBodyWithCookie(t *testing.T, s *webtest.Server, uri string, cookie string) string {
+	resp := s.RequestWithHeaders(t, "GET", uri, nil, 200, map[string]string{"Cookie": cookie})
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return string(body)
 }
 
 func commentPath(username, identifier string, comment *db.GistComment) string {
@@ -830,4 +840,172 @@ func TestLineCommentForm(t *testing.T) {
 		s.Request(t, "POST", gistPath+"/archive", nil, 302)
 		require.NotContains(t, getBody(gistPath), `id="line-comment-template"`)
 	})
+}
+
+func TestCommentThreads(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	s.Register(t, "thomas")
+	s.Register(t, "alice")
+	s.Register(t, "bob")
+	_, gist, username, identifier := s.CreateGist(t, "0")
+	gistPath := "/" + username + "/" + identifier
+	sha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	s.Login(t, "alice")
+	s.Request(t, "POST", gistPath+"/comments", url.Values{
+		"content":    {"Root on line 1"},
+		"file_name":  {"file.txt"},
+		"commit_sha": {sha},
+		"line_start": {"1"},
+		"line_end":   {"1"},
+	}, 302)
+	wholeGist := postComment(t, s, username, identifier, "On the whole gist", 302)
+	comments, err := gist.GetComments(db.AllComments)
+	require.NoError(t, err)
+	root := comments[0]
+
+	reply := func(parentID uint, content string, expectedCode int) *http.Response {
+		return s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":   {content},
+			"parent_id": {strconv.FormatUint(uint64(parentID), 10)},
+		}, expectedCode)
+	}
+	getBody := func(t *testing.T) string {
+		resp := s.Request(t, "GET", gistPath, nil, 200)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+	idAttribute := func(comment *db.GistComment) string {
+		return `id="comment-` + strconv.FormatUint(uint64(comment.ID), 10) + `"`
+	}
+	// the test server keeps only the session cookie, so the flash is sent back
+	flashOf := func(t *testing.T, resp *http.Response) string {
+		for _, cookie := range resp.Cookies() {
+			if cookie.Name == "flash" {
+				return getBodyWithCookie(t, s, gistPath, cookie.Name+"="+cookie.Value)
+			}
+		}
+		t.Fatal("no flash cookie")
+		return ""
+	}
+
+	t.Run("ReplyIsShownInItsThread", func(t *testing.T) {
+		s.Login(t, "bob")
+		resp := reply(root.ID, "A reply", 302)
+		replies, err := gist.GetReplies([]uint{root.ID})
+		require.NoError(t, err)
+		require.Len(t, replies[root.ID], 1)
+		first := replies[root.ID][0]
+		require.Equal(t, gistPath+"#comment-"+strconv.FormatUint(uint64(first.ID), 10), resp.Header.Get("Location"))
+		requireNbComments(t, username, identifier, 3)
+
+		// in the line's row after its root, and not in the bottom list
+		body := getBody(t)
+		require.Regexp(t, `(?s)<tr class="line-thread">.*`+idAttribute(root)+`.*`+idAttribute(first)+`.*</td></tr>`, body)
+		require.Equal(t, 1, strings.Count(body, idAttribute(first)))
+
+		resp = s.Request(t, "GET", commentPath(username, identifier, first), nil, 302)
+		require.Equal(t, gistPath+"#comment-"+strconv.FormatUint(uint64(first.ID), 10), resp.Header.Get("Location"))
+	})
+
+	t.Run("RepliesOnlyToLineComments", func(t *testing.T) {
+		s.Login(t, "bob")
+		replies, err := gist.GetReplies([]uint{root.ID})
+		require.NoError(t, err)
+
+		for _, parent := range []*db.GistComment{wholeGist, replies[root.ID][0]} {
+			resp := reply(parent.ID, "Not a thread", 302)
+			require.Contains(t, flashOf(t, resp), "Replies can only be posted to a line comment")
+		}
+		requireNbComments(t, username, identifier, 3)
+	})
+
+	t.Run("ArchivedGist", func(t *testing.T) {
+		s.Login(t, "alice")
+		s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":    {"Another root"},
+			"file_name":  {"file.txt"},
+			"commit_sha": {sha},
+			"line_start": {"1"},
+			"line_end":   {"1"},
+		}, 302)
+		comments, err := gist.GetComments(db.AllComments)
+		require.NoError(t, err)
+		another := comments[len(comments)-1]
+
+		s.Login(t, "thomas")
+		s.Request(t, "POST", gistPath+"/archive", nil, 302)
+		s.Login(t, "bob")
+		reply(another.ID, "Too late", 403)
+		require.NotContains(t, getBody(t), `id="comment-reply-`)
+	})
+}
+
+func TestThreadsInTheBottomList(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	s.Register(t, "thomas")
+	s.Register(t, "alice")
+	_, gist, username, identifier := s.CreateGist(t, "0")
+	gistPath := "/" + username + "/" + identifier
+	sha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	// a thread made outdated by an edit, with more replies than the gist page
+	// shows comments, and one comment on the whole gist
+	s.Login(t, "alice")
+	s.Request(t, "POST", gistPath+"/comments", url.Values{
+		"content":    {"Outdated root"},
+		"file_name":  {"file.txt"},
+		"commit_sha": {sha},
+		"line_start": {"1"},
+		"line_end":   {"1"},
+	}, 302)
+	comments, err := gist.GetComments(db.AllComments)
+	require.NoError(t, err)
+	root := comments[0]
+	s.Login(t, "thomas")
+	s.Request(t, "POST", gistPath+"/edit", url.Values{
+		"title":   {"Test"},
+		"name":    {"file.txt", "otherfile.txt"},
+		"content": {"changed", "other content"},
+	}, 302)
+
+	s.Login(t, "alice")
+	var lastReply *http.Response
+	for i := range 7 {
+		lastReply = s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":   {fmt.Sprintf("Reply %d", i)},
+			"parent_id": {strconv.FormatUint(uint64(root.ID), 10)},
+		}, 302)
+	}
+	wholeGist := postComment(t, s, username, identifier, "On the whole gist", 302)
+	requireNbComments(t, username, identifier, 9)
+
+	// two comments in the bottom list, so no link to older ones, and every
+	// reply under its root
+	resp := s.Request(t, "GET", gistPath, nil, 200)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NotContains(t, string(body), "View more comments")
+	require.Regexp(t, `(?s)<section id="comments".*class="comment-outdated.*Reply 0.*Reply 6.*On the whole gist`, string(body))
+
+	replies, err := gist.GetReplies([]uint{root.ID})
+	require.NoError(t, err)
+	lastReplyAnchor := "#comment-" + strconv.FormatUint(uint64(replies[root.ID][6].ID), 10)
+	require.Equal(t, gistPath+lastReplyAnchor, lastReply.Header.Get("Location"))
+
+	position, err := wholeGist.Position(db.UnplacedComments())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), position)
+
+	resp = s.Request(t, "GET", gistPath+"/comments", nil, 200)
+	body, err = io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Regexp(t, `(?s)Outdated root.*Reply 6.*On the whole gist`, string(body))
 }

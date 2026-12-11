@@ -81,8 +81,12 @@ func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, f
 	if err != nil {
 		return err
 	}
+	placedThreads, err := renderThreads(gist, placed)
+	if err != nil {
+		return err
+	}
 	lineThreads := map[string]map[int][]*render.RenderedComment{}
-	for _, comment := range render.RenderComments(placed) {
+	for _, comment := range placedThreads {
 		anchor := comment.LineAnchor()
 		fileName := placedFileName(viewedBlobHashes, anchor.FileName, *comment.BlobHash)
 		threads := lineThreads[fileName]
@@ -103,7 +107,11 @@ func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, f
 		comments = comments[1:]
 		ctx.SetData("moreComments", true)
 	}
-	ctx.SetData("comments", render.RenderComments(comments))
+	threads, err := renderThreads(gist, comments)
+	if err != nil {
+		return err
+	}
+	ctx.SetData("comments", threads)
 	return nil
 }
 

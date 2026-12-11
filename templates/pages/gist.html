@@ -88,7 +88,7 @@
                                 <tbody>
                                 {{ $i := 1 }}
                                 {{ $threads := "" }}{{ if $.lineThreads }}{{ $threads = index $.lineThreads $file.Filename }}{{ end }}
-                                {{ range $line := $file.Lines }}<tr><td id="file-{{ $fileslug }}-{{ $i }}" class="line-num px-4">{{ $i }}</td><td class="line-code break-all pr-4">{{ $line | safe }}</td></tr>{{ if $threads }}{{ with index $threads $i }}<tr class="line-thread"><td colspan="2" class="space-y-3 px-4 py-3 font-sans whitespace-normal">{{ range . }}{{ template "gist_comment" (dict "comment" . "page" $ "inline" true) }}{{ end }}</td></tr>{{ end }}{{ end }}{{ $i = inc $i }}{{ end }}
+                                {{ range $line := $file.Lines }}<tr><td id="file-{{ $fileslug }}-{{ $i }}" class="line-num px-4">{{ $i }}</td><td class="line-code break-all pr-4">{{ $line | safe }}</td></tr>{{ if $threads }}{{ with index $threads $i }}<tr class="line-thread"><td colspan="2" class="space-y-3 px-4 py-3 font-sans whitespace-normal">{{ range . }}{{ template "gist_thread" (dict "comment" . "page" $ "inline" true) }}{{ end }}</td></tr>{{ end }}{{ end }}{{ $i = inc $i }}{{ end }}
                                 </tbody>
                             </table>
                         </div>

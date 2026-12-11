@@ -37,8 +37,12 @@ func Comments(ctx *context.Context) error {
 	if err != nil {
 		return ctx.ErrorRes(500, "Error fetching comments", err)
 	}
+	threads, err := renderThreads(gist, comments)
+	if err != nil {
+		return ctx.ErrorRes(500, "Error fetching replies", err)
+	}
 
-	if err = handlers.Paginate(ctx, render.RenderComments(comments), pageInt, commentsPerPage, "comments", gist.User.Username+"/"+gist.Identifier()+"/comments", 1, nil); err != nil {
+	if err = handlers.Paginate(ctx, threads, pageInt, commentsPerPage, "comments", gist.User.Username+"/"+gist.Identifier()+"/comments", 1, nil); err != nil {
 		return ctx.ErrorRes(404, ctx.Tr("error.page-not-found"), nil)
 	}
 
@@ -74,16 +78,21 @@ func CreateComment(ctx *context.Context) error {
 		UserID:  ctx.User.ID,
 		Content: dto.Content,
 	}
-	if anchor := dto.LineAnchor(); anchor != nil {
-		err := handlers.AttachLineAnchor(gist, comment, anchor)
-		if errors.Is(err, handlers.ErrInvalidLineAnchor) {
-			ctx.AddFlash(ctx.Tr("validation.invalid-comment-lines"), "error")
-			return ctx.RedirectTo(gistUrl(gist) + "#comments")
-		} else if err != nil {
-			return ctx.ErrorRes(500, "Error validating comment lines", err)
-		}
+	err := handlers.AttachComment(gist, comment, dto.LineAnchor(), dto.ParentID)
+	if errors.Is(err, handlers.ErrInvalidLineAnchor) {
+		ctx.AddFlash(ctx.Tr("validation.invalid-comment-lines"), "error")
+		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+	} else if errors.Is(err, handlers.ErrInvalidReply) {
+		ctx.AddFlash(ctx.Tr("validation.invalid-comment-reply"), "error")
+		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+	} else if err != nil {
+		return ctx.ErrorRes(500, "Error placing comment", err)
 	}
-	if err := comment.Create(); err != nil {
+	err = comment.Create()
+	if errors.Is(err, db.ErrThreadGone) {
+		ctx.AddFlash(ctx.Tr("validation.invalid-comment-reply"), "error")
+		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+	} else if err != nil {
 		return ctx.ErrorRes(500, "Error creating comment", err)
 	}
 
@@ -128,7 +137,11 @@ func DeleteComment(ctx *context.Context) error {
 	}
 
 	// Located before deleting it, to go back to where it was shown
-	page, err := commentPage(gist, comment)
+	root, err := threadRoot(gist, comment)
+	if err != nil {
+		return ctx.ErrorRes(500, "Error locating comment", err)
+	}
+	page, err := commentPage(gist, root)
 	if err != nil {
 		return ctx.ErrorRes(500, "Error locating comment", err)
 	}
@@ -181,7 +194,13 @@ func getComment(ctx *context.Context, gist *db.Gist) (*db.GistComment, error) {
 // the last comments shown there, or else on the page of the comments page
 // listing it.
 func redirectToComment(ctx *context.Context, gist *db.Gist, comment *db.GistComment) error {
-	page, err := commentPage(gist, comment)
+	root, err := threadRoot(gist, comment)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ctx.NotFound("Comment not found")
+	} else if err != nil {
+		return ctx.ErrorRes(500, "Error locating comment", err)
+	}
+	page, err := commentPage(gist, root)
 	if err != nil {
 		return ctx.ErrorRes(500, "Error locating comment", err)
 	}
@@ -193,8 +212,18 @@ func redirectToComment(ctx *context.Context, gist *db.Gist, comment *db.GistComm
 	return ctx.RedirectTo(commentsPageUrl(gist, page) + anchor)
 }
 
+// threadRoot returns the comment a reply replies to, which it is shown with,
+// or the comment itself when it is not a reply.
+func threadRoot(gist *db.Gist, comment *db.GistComment) (*db.GistComment, error) {
+	if comment.ParentID == nil {
+		return comment, nil
+	}
+	return db.GetGistComment(gist.ID, *comment.ParentID)
+}
+
 // commentPage returns the page of the comments page listing the comment, or 0
 // if the gist page shows it: inline at HEAD, or as one of the last comments.
+// The comment is not a reply.
 func commentPage(gist *db.Gist, comment *db.GistComment) (int, error) {
 	headBlobHashes, err := gist.BlobHashes("HEAD")
 	if err != nil {
@@ -217,6 +246,27 @@ func commentPage(gist *db.Gist, comment *db.GistComment) (int, error) {
 		return 0, nil
 	}
 	return int(position)/commentsPerPage + 1, nil
+}
+
+// renderThreads renders the comments, with the replies to those that root a
+// thread.
+func renderThreads(gist *db.Gist, comments []*db.GistComment) ([]*render.RenderedComment, error) {
+	var rootIDs []uint
+	for _, comment := range comments {
+		if comment.IsThreadRoot() {
+			rootIDs = append(rootIDs, comment.ID)
+		}
+	}
+	replies, err := gist.GetReplies(rootIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	threads := render.RenderComments(comments)
+	for _, thread := range threads {
+		thread.Replies = render.RenderComments(replies[thread.ID])
+	}
+	return threads, nil
 }
 
 func gistUrl(gist *db.Gist) string {

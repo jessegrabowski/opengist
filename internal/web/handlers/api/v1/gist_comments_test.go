@@ -145,6 +145,26 @@ func TestListAndGetComments_API(t *testing.T) {
 		require.Empty(t, w.Header().Get("Link"))
 	})
 
+	t.Run("ListIncludesLineComments", func(t *testing.T) {
+		_, gLines, _, _ := s.CreateGistAs(t, "owner", "0")
+		sha, err := gLines.ResolveRevision("HEAD")
+		require.NoError(t, err)
+		owner, err := db.GetUserByUsername("owner")
+		require.NoError(t, err)
+
+		general := postCommentAPI(t, s, otherWrite, gLines.Uuid, "on the gist")
+		lineComment := &db.GistComment{GistID: gLines.ID, UserID: owner.ID, Content: "on a line"}
+		lineComment.SetLineAnchor(db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1})
+		require.NoError(t, lineComment.Create())
+
+		var list []types.GistComment
+		w, raw := s.APIRequest(t, "GET", "/api/gists/"+gLines.Uuid+"/comments", "", nil, 200)
+		require.NoError(t, json.Unmarshal(raw, &list))
+		require.Len(t, list, 2)
+		require.Equal(t, []uint{general.ID, lineComment.ID}, []uint{list[0].ID, list[1].ID})
+		require.Equal(t, "2", w.Header().Get("X-Total"))
+	})
+
 	t.Run("Paginated", func(t *testing.T) {
 		var list []types.GistComment
 		w, raw := s.APIRequest(t, "GET", "/api/gists/"+g.Uuid+"/comments?per_page=2&page=2", "", nil, 200)

@@ -26,7 +26,7 @@ func Comments(ctx *context.Context) error {
 
 	pageInt := handlers.GetPage(ctx)
 
-	comments, err := gist.GetCommentsPage(pageInt-1, commentsPerPage+1, commentsPerPage)
+	comments, err := gist.GetCommentsPage(db.UnanchoredComments, pageInt-1, commentsPerPage+1, commentsPerPage)
 	if err != nil {
 		return ctx.ErrorRes(500, "Error fetching comments", err)
 	}
@@ -190,11 +190,11 @@ func redirectToComment(ctx *context.Context, gist *db.Gist, comment *db.GistComm
 // commentPage returns the page of the comments page listing the comment, or 0
 // if it is one of the last comments shown on the gist page.
 func commentPage(gist *db.Gist, comment *db.GistComment) (int, error) {
-	position, err := comment.Position()
+	position, err := comment.Position(db.UnanchoredComments)
 	if err != nil {
 		return 0, err
 	}
-	total, err := gist.CountComments()
+	total, err := gist.CountComments(db.UnanchoredComments)
 	if err != nil {
 		return 0, err
 	}

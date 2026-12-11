@@ -35,7 +35,7 @@ func requireNbComments(t *testing.T, username, identifier string, expected int) 
 	gist, err := db.GetGist(username, identifier)
 	require.NoError(t, err)
 	require.Equal(t, expected, gist.NbComments)
-	count, err := gist.CountComments()
+	count, err := gist.CountComments(db.AllComments)
 	require.NoError(t, err)
 	require.Equal(t, int64(expected), count)
 }
@@ -453,12 +453,22 @@ func TestCommentsPagination(t *testing.T) {
 	alice, err := db.GetUserByUsername("alice")
 	require.NoError(t, err)
 
+	sha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
 	// 36 comments: the gist page shows the last 5, the comments page lists the
-	// first 30 on page 1 and the last 6 on page 2
+	// first 30 on page 1 and the last 6 on page 2. A line comment after every
+	// sixth one is left out of both, and of the positions they are paged by.
 	comments := make([]*db.GistComment, 36)
 	for i := range comments {
 		comments[i] = &db.GistComment{GistID: gist.ID, UserID: alice.ID, Content: fmt.Sprintf("Comment %02d.", i+1)}
 		require.NoError(t, comments[i].Create())
+
+		if (i+1)%6 == 0 {
+			lineComment := &db.GistComment{GistID: gist.ID, UserID: alice.ID, Content: fmt.Sprintf("Line comment %02d.", i+1)}
+			lineComment.SetLineAnchor(db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1})
+			require.NoError(t, lineComment.Create())
+		}
 	}
 	commentId := func(nb int) string {
 		return strconv.FormatUint(uint64(comments[nb-1].ID), 10)
@@ -497,11 +507,13 @@ func TestCommentsPagination(t *testing.T) {
 		require.Contains(t, body, "Comment 01.")
 		require.Contains(t, body, "Comment 30.")
 		require.NotContains(t, body, "Comment 31.")
+		require.NotContains(t, body, "Line comment")
 
 		body = getBody(gistPath + "/comments?page=2")
 		require.NotContains(t, body, "Comment 30.")
 		require.Contains(t, body, "Comment 31.")
 		require.Contains(t, body, "Comment 36.")
+		require.NotContains(t, body, "Line comment")
 
 		s.Request(t, "GET", gistPath+"/comments?page=3", nil, 404)
 	})
@@ -530,6 +542,7 @@ func TestCommentsPagination(t *testing.T) {
 		s.Login(t, "alice")
 		resp := s.Request(t, "POST", gistPath+"/comments/"+commentId(31)+"/delete", nil, 302)
 		require.Equal(t, gistPath+"/comments?page=2", resp.Header.Get("Location"))
-		requireNbComments(t, username, identifier, 35)
+		// 35 comments left, and the 6 line comments
+		requireNbComments(t, username, identifier, 41)
 	})
 }

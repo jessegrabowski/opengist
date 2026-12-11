@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -70,13 +71,34 @@ func (gist *Gist) GetComments() ([]*GistComment, error) {
 	return comments, err
 }
 
-// GetCommentsPage returns a page of the gist's comments, oldest first.
-// `offset` is the page index (0-based); `limit` caps the returned slice (pass
-// perPage+1 for the peek-next sentinel) and `perPage` is the page size used
-// for the offset arithmetic.
-func (gist *Gist) GetCommentsPage(offset int, limit int, perPage int) ([]*GistComment, error) {
+// CommentScope selects which of a gist's comments a query returns.
+type CommentScope int
+
+const (
+	AllComments CommentScope = iota
+	// UnanchoredComments are the comments on the whole gist, which the bottom
+	// of the gist page and the comments page list.
+	UnanchoredComments
+)
+
+func (scope CommentScope) apply(query *gorm.DB) *gorm.DB {
+	switch scope {
+	case UnanchoredComments:
+		return query.Where("file_name IS NULL")
+	case AllComments:
+		return query
+	}
+	_ = query.AddError(fmt.Errorf("unknown comment scope %d", scope))
+	return query
+}
+
+// GetCommentsPage returns a page of the gist's comments in scope, oldest
+// first. `offset` is the page index (0-based); `limit` caps the returned slice
+// (pass perPage+1 for the peek-next sentinel) and `perPage` is the page size
+// used for the offset arithmetic.
+func (gist *Gist) GetCommentsPage(scope CommentScope, offset int, limit int, perPage int) ([]*GistComment, error) {
 	var comments []*GistComment
-	err := db.Preload("User").
+	err := scope.apply(db.Preload("User")).
 		Where("gist_id = ?", gist.ID).
 		Order("created_at asc, id asc").
 		Limit(limit).
@@ -85,11 +107,11 @@ func (gist *Gist) GetCommentsPage(offset int, limit int, perPage int) ([]*GistCo
 	return comments, err
 }
 
-// GetLastComments returns the last n comments posted on the gist, oldest
-// first, with their author preloaded.
-func (gist *Gist) GetLastComments(n int) ([]*GistComment, error) {
+// GetLastComments returns the last n comments in scope posted on the gist,
+// oldest first, with their author preloaded.
+func (gist *Gist) GetLastComments(scope CommentScope, n int) ([]*GistComment, error) {
 	var comments []*GistComment
-	err := db.Preload("User").
+	err := scope.apply(db.Preload("User")).
 		Where("gist_id = ?", gist.ID).
 		Order("created_at desc, id desc").
 		Limit(n).
@@ -98,17 +120,17 @@ func (gist *Gist) GetLastComments(n int) ([]*GistComment, error) {
 	return comments, err
 }
 
-func (gist *Gist) CountComments() (int64, error) {
+func (gist *Gist) CountComments(scope CommentScope) (int64, error) {
 	var count int64
-	err := db.Model(&GistComment{}).Where("gist_id = ?", gist.ID).Count(&count).Error
+	err := scope.apply(db.Model(&GistComment{})).Where("gist_id = ?", gist.ID).Count(&count).Error
 	return count, err
 }
 
-// Position returns how many comments were posted on the gist before this one,
-// in the same oldest first order as GetCommentsPage.
-func (comment *GistComment) Position() (int64, error) {
+// Position returns how many comments in scope were posted on the gist before
+// this one, in the same oldest first order as GetCommentsPage.
+func (comment *GistComment) Position(scope CommentScope) (int64, error) {
 	var count int64
-	err := db.Model(&GistComment{}).
+	err := scope.apply(db.Model(&GistComment{})).
 		Where("gist_id = ? AND (created_at < ? OR (created_at = ? AND id < ?))",
 			comment.GistID, comment.CreatedAt, comment.CreatedAt, comment.ID).
 		Count(&count).Error

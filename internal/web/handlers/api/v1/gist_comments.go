@@ -27,7 +27,7 @@ func ListComments(ctx *context.Context) error {
 	perPage := parsePerPage(ctx)
 
 	// perPage+1 is the peek-next sentinel for the Link header.
-	comments, err := g.GetCommentsPage(page-1, perPage+1, perPage)
+	comments, err := g.GetCommentsPage(db.AllComments, page-1, perPage+1, perPage)
 	if err != nil {
 		return ctx.ErrorJson(500, "failed to list comments", err)
 	}
@@ -36,7 +36,7 @@ func ListComments(ctx *context.Context) error {
 		comments = comments[:perPage]
 	}
 
-	total, err := g.CountComments()
+	total, err := g.CountComments(db.AllComments)
 	if err != nil {
 		return ctx.ErrorJson(500, "failed to count comments", err)
 	}

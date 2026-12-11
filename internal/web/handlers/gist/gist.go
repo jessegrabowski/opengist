@@ -42,7 +42,7 @@ func GistIndex(ctx *context.Context) error {
 
 	if !config.C.DisableComments {
 		// One more than shown, to know if there are older ones on the comments page
-		comments, err := gist.GetLastComments(lastCommentsCount + 1)
+		comments, err := gist.GetLastComments(db.UnanchoredComments, lastCommentsCount+1)
 		if err != nil {
 			return ctx.ErrorRes(500, "Error fetching comments", err)
 		}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -776,4 +777,57 @@ func TestLineCommentRange(t *testing.T) {
 	// both comments sit under their last line, line 2, in posting order
 	require.NotRegexp(t, lineRow(1)+`<tr class="line-thread">`, string(body))
 	require.Regexp(t, `(?s)`+lineRow(2)+`<tr class="line-thread">.*First on one and two.*Then on two.*`+lineRow(3), string(body))
+}
+
+func TestLineCommentForm(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	s.Register(t, "thomas")
+	s.Register(t, "alice")
+	_, gist, username, identifier := s.CreateGist(t, "0")
+	gistPath := "/" + username + "/" + identifier
+	sha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	getBody := func(uri string) string {
+		resp := s.Request(t, "GET", uri, nil, 200)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+
+	t.Run("LoggedIn", func(t *testing.T) {
+		s.Login(t, "alice")
+		body := getBody(gistPath)
+		require.Contains(t, body, `<template id="line-comment-template">`)
+		require.Contains(t, body, `name="commit_sha" value="`+sha+`"`)
+
+		// a revision in the URL is posted as the full sha it names
+		require.Contains(t, getBody(gistPath+"/rev/"+sha[:7]), `name="commit_sha" value="`+sha+`"`)
+	})
+
+	t.Run("TreeRevision", func(t *testing.T) {
+		s.Login(t, "alice")
+		tree, err := exec.Command("git", "-C", git.RepositoryPath(gist.User.Username, gist.Uuid), "rev-parse", "HEAD^{tree}").Output()
+		require.NoError(t, err)
+		require.NotContains(t, getBody(gistPath+"/rev/"+strings.TrimSpace(string(tree))), `id="line-comment-template"`)
+	})
+
+	t.Run("CommitOutsideHistory", func(t *testing.T) {
+		s.Login(t, "alice")
+		dangling := git.DanglingCommit(t, gist.User.Username, gist.Uuid)
+		require.NotContains(t, getBody(gistPath+"/rev/"+dangling), `id="line-comment-template"`)
+	})
+
+	t.Run("LoggedOut", func(t *testing.T) {
+		s.Logout()
+		require.NotContains(t, getBody(gistPath), `id="line-comment-template"`)
+	})
+
+	t.Run("ArchivedGist", func(t *testing.T) {
+		s.Login(t, "thomas")
+		s.Request(t, "POST", gistPath+"/archive", nil, 302)
+		require.NotContains(t, getBody(gistPath), `id="line-comment-template"`)
+	})
 }

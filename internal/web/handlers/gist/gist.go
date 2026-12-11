@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	gojson "encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -59,8 +60,13 @@ func GistIndex(ctx *context.Context) error {
 // setGistPageComments sets the line comments placed inline at the revision,
 // as lineThreads, and the last comments of the bottom list, as comments. The
 // bottom list is measured against HEAD and leaves out what the page already
-// shows inline.
+// shows inline. When the revision is a commit in HEAD's history, which can
+// take line comments, it also sets its full sha as commitSha.
 func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, files []*git.File) error {
+	if err := setCommentableSha(ctx, gist, revision); err != nil {
+		return err
+	}
+
 	viewedBlobHashes := blobHashes(files)
 	bottomList := db.UnplacedComments(viewedBlobHashes)
 	if revision != "HEAD" {
@@ -98,6 +104,26 @@ func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, f
 		ctx.SetData("moreComments", true)
 	}
 	ctx.SetData("comments", render.RenderComments(comments))
+	return nil
+}
+
+func setCommentableSha(ctx *context.Context, gist *db.Gist, revision string) error {
+	commitSha, err := gist.ResolveRevision(revision)
+	var notFound *git.RevisionNotFoundError
+	if errors.As(err, &notFound) {
+		// a tree rather than a commit
+		return nil
+	} else if err != nil {
+		return err
+	}
+
+	inHistory, err := gist.IsInHistory(commitSha)
+	if err != nil {
+		return err
+	}
+	if inHistory {
+		ctx.SetData("commitSha", commitSha)
+	}
 	return nil
 }
 

@@ -122,6 +122,27 @@
 
     {{ if not .c.DisableComments }}
     {{ template "gist_comments" . }}
+    {{ if and .userLogged (not .gist.Archived) .commitSha }}
+    {{/* The row gist-lines.ts puts under selected lines to comment on them. */}}
+    <template id="line-comment-template">
+        <tr class="line-comment"><td colspan="2" class="px-4 py-3 font-sans whitespace-normal">
+            <button type="button" class="line-comment-open btn-sm-outline">{{ .locale.Tr "gist.comments.comment-on-lines" }}</button>
+            <form method="post" action="{{ .c.ExternalUrl }}/{{ .gist.User.Username }}/{{ .gist.Identifier }}/comments" hx-boost="false" class="bg-card space-y-3 rounded-lg border p-4" hidden>
+                {{ .csrfHtml }}
+                <input type="hidden" name="file_name" />
+                <input type="hidden" name="commit_sha" value="{{ .commitSha }}" />
+                <input type="hidden" name="line_start" />
+                <input type="hidden" name="line_end" />
+                {{ template "gist_comment_editor" (dict "content" "" "locale" .locale) }}
+                <div class="flex items-center justify-end gap-2">
+                    <button type="button" class="btn-sm-outline" hx-post="{{ .c.ExternalUrl }}/preview" hx-target="previous .comment-preview">{{ .locale.Tr "gist.new.preview" }}</button>
+                    <button type="button" class="line-comment-cancel btn-sm-outline">{{ .locale.Tr "gist.edit.cancel" }}</button>
+                    <button type="submit" class="btn-sm">{{ .locale.Tr "gist.comments.comment" }}</button>
+                </div>
+            </form>
+        </td></tr>
+    </template>
+    {{ end }}
     {{ end }}
 </div>
 {{ end }}

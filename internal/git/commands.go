@@ -134,6 +134,20 @@ func ResolveRevision(user string, gist string, revision string) (string, error) 
 	return sha, nil
 }
 
+// IsInHistory reports whether the commit with the full sha `sha` is reachable
+// from HEAD. A commit that a force push left behind is not, and git gc
+// eventually deletes it.
+func IsInHistory(user string, gist string, sha string) (bool, error) {
+	cmd := exec.Command("git", "merge-base", "--is-ancestor", "--end-of-options", sha, "HEAD")
+	cmd.Dir = RepositoryPath(user, gist)
+
+	err := cmd.Run()
+	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func GetFilesOfRepository(user string, gist string, revision string) ([]string, error) {
 	repositoryPath := RepositoryPath(user, gist)
 

@@ -13,8 +13,8 @@ import (
 // gist page does not show.
 var ErrInvalidLineAnchor = errors.New("the commented lines do not exist in this file at this commit")
 
-// ValidateLineAnchor returns ErrInvalidLineAnchor unless the anchor names a full
-// commit sha of the gist, a file the gist page lists at that commit, and a
+// ValidateLineAnchor returns ErrInvalidLineAnchor unless the anchor names the
+// full sha of a commit in the gist's history, a file the gist page lists at that commit, and a
 // range of the numbered lines the page shows for that file. The file is read
 // the way the page reads it, so the page's file limit and truncation apply.
 // Other errors come from git.
@@ -31,6 +31,13 @@ func ValidateLineAnchor(gist *db.Gist, anchor *db.LineAnchor) error {
 		return err
 	}
 	if sha != anchor.CommitSha {
+		return ErrInvalidLineAnchor
+	}
+	inHistory, err := gist.IsInHistory(sha)
+	if err != nil {
+		return err
+	}
+	if !inHistory {
 		return ErrInvalidLineAnchor
 	}
 

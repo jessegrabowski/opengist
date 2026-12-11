@@ -75,3 +75,16 @@ func LastHashOfCommit(t *testing.T, user string, gist string) string {
 	require.NoError(t, err, "Could not run git command")
 	return strings.TrimSpace(string(out))
 }
+
+// DanglingCommit creates a commit on top of HEAD that no ref points to, as a
+// force push leaves behind, and returns its sha.
+func DanglingCommit(t *testing.T, user string, gist string) string {
+	cmd := exec.Command("git", "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "dangling")
+	cmd.Dir = RepositoryPath(user, gist)
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=thomas", "GIT_AUTHOR_EMAIL=thomas@mail.com",
+		"GIT_COMMITTER_NAME=thomas", "GIT_COMMITTER_EMAIL=thomas@mail.com")
+	out, err := cmd.Output()
+	require.NoError(t, err, "Could not run git command")
+	return strings.TrimSpace(string(out))
+}

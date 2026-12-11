@@ -612,7 +612,8 @@ paths:
 
         To attach the comment to lines of a file, also send `path`,
         `commit_id` and `line`, and `start_line` for a range. The commit must
-        be a full sha of the gist, and the lines must be numbered lines that the
+        be given by its full sha and be in the gist's history, which excludes a
+        commit a force push left behind. The lines must be numbered lines that the
         gist page shows for that file at that commit: Markdown, CSV, mermaid,
         notebook, image and binary files have none. Other lines return `422`.
       requestBody:

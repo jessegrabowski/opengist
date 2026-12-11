@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/thomiceli/opengist/internal/db"
+	"github.com/thomiceli/opengist/internal/git"
 	"github.com/thomiceli/opengist/internal/web/handlers"
 	webtest "github.com/thomiceli/opengist/internal/web/test"
 )
@@ -33,6 +34,7 @@ func TestValidateLineAnchor(t *testing.T) {
 	require.NoError(t, err)
 	sha, err := gist.ResolveRevision("HEAD")
 	require.NoError(t, err)
+	dangling := git.DanglingCommit(t, gist.User.Username, gist.Uuid)
 
 	anchor := func(fileName, commitSha string, lineStart, lineEnd uint) *db.LineAnchor {
 		return &db.LineAnchor{FileName: fileName, CommitSha: commitSha, LineStart: lineStart, LineEnd: lineEnd}
@@ -54,6 +56,7 @@ func TestValidateLineAnchor(t *testing.T) {
 		"ShortSha":            anchor("main.py", sha[:7], 1, 1),
 		"SymbolicRef":         anchor("main.py", "HEAD", 1, 1),
 		"UnknownCommit":       anchor("main.py", strings.Repeat("0", 40), 1, 1),
+		"CommitNotInHistory":  anchor("main.py", dangling, 1, 1),
 		"UnknownFile":         anchor("other.py", sha, 1, 1),
 		"PercentEncodedName":  anchor("main%2Epy", sha, 1, 1),
 		"EncodedMarkdownName": anchor("notes%2Emd", sha, 1, 1),

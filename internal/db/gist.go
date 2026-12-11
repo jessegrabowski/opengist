@@ -822,6 +822,10 @@ func (gist *Gist) ResolveRevision(revision string) (string, error) {
 	return git.ResolveRevision(gist.User.Username, gist.Uuid, revision)
 }
 
+func (gist *Gist) IsInHistory(sha string) (bool, error) {
+	return git.IsInHistory(gist.User.Username, gist.Uuid, sha)
+}
+
 func (gist *Gist) FileNames(revision string) ([]string, error) {
 	return git.GetFilesOfRepository(gist.User.Username, gist.Uuid, revision)
 }

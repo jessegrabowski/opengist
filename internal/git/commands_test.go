@@ -135,6 +135,23 @@ func TestResolveRevision(t *testing.T) {
 	}
 }
 
+func TestIsInHistory(t *testing.T) {
+	SetupTest(t)
+	defer TeardownTest(t)
+
+	CommitToBare(t, "thomas", "gist1", map[string]string{"my_file.txt": "first\n"})
+	first := LastHashOfCommit(t, "thomas", "gist1")
+	CommitToBare(t, "thomas", "gist1", map[string]string{"my_file.txt": "second\n"})
+	second := LastHashOfCommit(t, "thomas", "gist1")
+	dangling := DanglingCommit(t, "thomas", "gist1")
+
+	for sha, want := range map[string]bool{first: true, second: true, dangling: false} {
+		inHistory, err := IsInHistory("thomas", "gist1", sha)
+		require.NoError(t, err, sha)
+		require.Equal(t, want, inHistory, sha)
+	}
+}
+
 func TestContent(t *testing.T) {
 	SetupTest(t)
 	defer TeardownTest(t)

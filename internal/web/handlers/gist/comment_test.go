@@ -508,6 +508,53 @@ func TestCommentsCleanup(t *testing.T) {
 		requireNbComments(t, otherUsername, otherIdentifier, 0)
 	})
 
+	t.Run("DeleteAuthorOfThreads", func(t *testing.T) {
+		_, gist, username, identifier := s.CreateGist(t, "0")
+		sha, err := gist.ResolveRevision("HEAD")
+		require.NoError(t, err)
+		postLineComment := func(content string) *db.GistComment {
+			s.Request(t, "POST", "/"+username+"/"+identifier+"/comments", url.Values{
+				"content":    {content},
+				"file_name":  {"file.txt"},
+				"commit_sha": {sha},
+				"line_start": {"1"},
+				"line_end":   {"1"},
+			}, 302)
+			comments, err := gist.GetComments(db.AllComments)
+			require.NoError(t, err)
+			return comments[len(comments)-1]
+		}
+		postReply := func(parent *db.GistComment, content string) {
+			s.Request(t, "POST", "/"+username+"/"+identifier+"/comments", url.Values{
+				"content":   {content},
+				"parent_id": {strconv.FormatUint(uint64(parent.ID), 10)},
+			}, 302)
+		}
+
+		// carol's thread, with replies from alice and thomas, goes with carol.
+		// alice's thread stays, without carol's reply to it.
+		s.Register(t, "carol")
+		s.Login(t, "carol")
+		carolsThread := postLineComment("carol's thread")
+		s.Login(t, "alice")
+		alicesThread := postLineComment("alice's thread")
+		postReply(carolsThread, "alice to carol")
+		s.Login(t, "thomas")
+		postReply(carolsThread, "thomas to carol")
+		s.Login(t, "carol")
+		postReply(alicesThread, "carol to alice")
+		requireNbComments(t, username, identifier, 5)
+
+		carol, err := db.GetUserByUsername("carol")
+		require.NoError(t, err)
+		require.NoError(t, carol.Delete())
+
+		requireNbComments(t, username, identifier, 1)
+		remaining, err := gist.GetComments(db.AllComments)
+		require.NoError(t, err)
+		require.Equal(t, alicesThread.ID, remaining[0].ID)
+	})
+
 	t.Run("DeleteGist", func(t *testing.T) {
 		_, gist, username, identifier := s.CreateGist(t, "0")
 
@@ -908,6 +955,11 @@ func TestCommentThreads(t *testing.T) {
 		require.Regexp(t, `(?s)<tr class="line-thread">.*`+idAttribute(root)+`.*`+idAttribute(first)+`.*</td></tr>`, body)
 		require.Equal(t, 1, strings.Count(body, idAttribute(first)))
 
+		// the gist owner can delete the thread, and is warned the reply goes too
+		s.Login(t, "thomas")
+		require.Contains(t, getBody(t), "delete this comment and every reply to it")
+		s.Login(t, "bob")
+
 		resp = s.Request(t, "GET", commentPath(username, identifier, first), nil, 302)
 		require.Equal(t, gistPath+"#comment-"+strconv.FormatUint(uint64(first.ID), 10), resp.Header.Get("Location"))
 	})
@@ -922,6 +974,15 @@ func TestCommentThreads(t *testing.T) {
 			require.Contains(t, flashOf(t, resp), "Replies can only be posted to a line comment")
 		}
 		requireNbComments(t, username, identifier, 3)
+	})
+
+	t.Run("DeletingTheRootDeletesItsReplies", func(t *testing.T) {
+		s.Login(t, "thomas")
+		reply(root.ID, "A second reply", 302)
+		requireNbComments(t, username, identifier, 4)
+
+		s.Request(t, "POST", commentPath(username, identifier, root)+"/delete", nil, 302)
+		requireNbComments(t, username, identifier, 1)
 	})
 
 	t.Run("ArchivedGist", func(t *testing.T) {

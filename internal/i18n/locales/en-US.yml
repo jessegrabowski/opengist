@@ -91,6 +91,7 @@ gist.comments.owner: Owner
 gist.comments.edit: Edit comment
 gist.comments.delete: Delete comment
 gist.comments.delete-confirm: Are you sure you want to delete this comment?
+gist.comments.delete-thread-confirm: Are you sure you want to delete this comment and every reply to it?
 gist.comments.placeholder: Leave a comment
 gist.comments.markdown-help: Markdown is supported.
 gist.comments.login: Log in to leave a comment

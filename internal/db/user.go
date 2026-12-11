@@ -76,6 +76,50 @@ func (user *User) BeforeDelete(tx *gorm.DB) error {
 		return err
 	}
 
+	// Other users' replies to the user's threads go with the threads: decrement
+	// the counter of their gists, then delete them
+	err = tx.Exec(`
+		UPDATE gists
+		SET nb_comments = nb_comments - (
+			SELECT count(*)
+			FROM gist_comments
+			WHERE gist_comments.gist_id = gists.id AND gist_comments.user_id <> ? AND gist_comments.parent_id IN (
+				SELECT id
+				FROM (
+					SELECT id
+					FROM gist_comments
+					WHERE user_id = ?
+				) AS derived_roots
+			)
+		)
+		WHERE id IN (
+			SELECT gist_id
+			FROM (
+				SELECT gist_id
+				FROM gist_comments
+				WHERE user_id = ?
+			) AS derived_comments
+		)
+	`, user.ID, user.ID, user.ID).Error
+	if err != nil {
+		return err
+	}
+
+	err = tx.Exec(`
+		DELETE FROM gist_comments
+		WHERE user_id <> ? AND parent_id IN (
+			SELECT id
+			FROM (
+				SELECT id
+				FROM gist_comments
+				WHERE user_id = ?
+			) AS derived_roots
+		)
+	`, user.ID, user.ID).Error
+	if err != nil {
+		return err
+	}
+
 	// Decrement comments counter of the gists the user commented on
 	err = tx.Exec(`
 		UPDATE gists

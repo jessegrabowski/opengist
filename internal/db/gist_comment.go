@@ -274,10 +274,11 @@ func (comment *GistComment) Update() error {
 	return db.Model(comment).Update("content", comment.Content).Error
 }
 
-// Delete removes the comment and decrements the gist's comment counter.
+// Delete removes the comment, and the replies to it, and decrements the gist's
+// comment counter by as many.
 func (comment *GistComment) Delete() error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		res := tx.Delete(&GistComment{}, comment.ID)
+		res := tx.Where("id = ? OR parent_id = ?", comment.ID, comment.ID).Delete(&GistComment{})
 		if res.Error != nil {
 			return res.Error
 		}
@@ -287,7 +288,7 @@ func (comment *GistComment) Delete() error {
 		}
 		return tx.Model(&Gist{}).
 			Where("id = ?", comment.GistID).
-			UpdateColumn("nb_comments", gorm.Expr("nb_comments - 1")).Error
+			UpdateColumn("nb_comments", gorm.Expr("nb_comments - ?", res.RowsAffected)).Error
 	})
 }
 

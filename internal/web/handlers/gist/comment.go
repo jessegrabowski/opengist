@@ -124,7 +124,8 @@ func EditComment(ctx *context.Context) error {
 	return redirectToComment(ctx, gist, comment)
 }
 
-// DeleteComment removes a comment. Its author, the gist owner and admins can.
+// DeleteComment removes a comment, with its replies. Its author, the gist
+// owner and admins can.
 func DeleteComment(ctx *context.Context) error {
 	gist := ctx.GetData("gist").(*db.Gist)
 

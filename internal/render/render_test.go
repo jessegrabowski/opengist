@@ -8,6 +8,13 @@ import (
 	"github.com/thomiceli/opengist/internal/git"
 )
 
+func TestUppercaseExtensionsRenderLikeLowercase(t *testing.T) {
+	for _, filename := range []string{"notes.md", "NOTES.MD"} {
+		file := &git.File{Filename: filename, Content: "# Notes", MimeType: git.DetectMimeType([]byte("# Notes"), filepath.Ext(filename))}
+		require.Contains(t, processFile(file).(HighlightedFile).HTML, "<h1", filename)
+	}
+}
+
 func TestLineCount(t *testing.T) {
 	for name, tc := range map[string]struct {
 		filename string

@@ -50,13 +50,33 @@ func RenderFiles(files []*git.File) []RenderedFile {
 	return renderedFiles
 }
 
+// IsMarkdown reports whether the gist page renders a file of this name as
+// Markdown.
+func IsMarkdown(filename string) bool {
+	return hasExtension(filename, ".md")
+}
+
+// IsMermaid reports whether the gist page renders a file of this name as a
+// mermaid diagram.
+func IsMermaid(filename string) bool {
+	return hasExtension(filename, ".mmd")
+}
+
+// IsJupyter reports whether the gist page renders a file of this name as a
+// Jupyter notebook.
+func IsJupyter(filename string) bool {
+	return hasExtension(filename, ".ipynb")
+}
+
+func hasExtension(filename string, extension string) bool {
+	return strings.ToLower(filepath.Ext(filename)) == extension
+}
+
 // LineCount returns how many numbered lines the gist page shows for the file,
 // or 0 when it shows the file another way, such as rendered Markdown, a
-// notebook or an image. The extension checks match the isMarkdown, isMermaid
-// and isJupyter template functions, which pick those views in gist.html.
+// notebook or an image.
 func LineCount(file *git.File) int {
-	switch strings.ToLower(filepath.Ext(file.Filename)) {
-	case ".md", ".mmd", ".ipynb":
+	if IsMarkdown(file.Filename) || IsMermaid(file.Filename) || IsJupyter(file.Filename) {
 		return 0
 	}
 
@@ -79,13 +99,13 @@ func processFile(file *git.File) RenderedFile {
 			return rendered
 		}
 		return rendered
-	} else if mt.IsText() && filepath.Ext(file.Filename) == ".md" {
+	} else if mt.IsText() && IsMarkdown(file.Filename) {
 		rendered, err := renderMarkdownFile(file)
 		if err != nil {
 			log.Error().Err(err).Msg("Error rendering markdown file for " + file.Filename)
 		}
 		return rendered
-	} else if mt.IsText() && filepath.Ext(file.Filename) == ".mmd" {
+	} else if mt.IsText() && IsMermaid(file.Filename) {
 		rendered, err := renderMermaidFile(file)
 		if err != nil {
 			log.Error().Err(err).Msg("Error rendering mermaid file for " + file.Filename)

@@ -11,13 +11,19 @@ import (
 
 // GistComment is a Markdown comment left by a user on a gist. Comments are
 // stored in the database only, not in the gist's git repository, and are
-// removed along with their gist or their author.
+// removed along with their gist or their author. A comment either has all of
+// FileName, CommitSha, LineStart and LineEnd, anchoring it to a range of lines
+// of a file at a commit, or none of them.
 type GistComment struct {
 	ID        uint `gorm:"primaryKey"`
 	GistID    uint `gorm:"index"`
 	UserID    uint `gorm:"index"`
 	User      User `validate:"-"`
 	Content   string
+	FileName  *string
+	CommitSha *string
+	LineStart *uint
+	LineEnd   *uint
 	CreatedAt int64
 	UpdatedAt int64
 }

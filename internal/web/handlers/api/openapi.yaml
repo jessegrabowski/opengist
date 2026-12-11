@@ -566,7 +566,9 @@ paths:
         - bearerAuth: []
         - {} # Authorization optional (anonymous allowed)
       description: |
-        Lists the comments posted on a gist, oldest first.
+        Lists the comments posted on a gist, oldest first. Replies are listed
+        among the other comments, and `in_reply_to_id` names the comment each
+        one replies to.
 
         Public and unlisted gists are readable by anyone; a private gist
         resolves only for its owner with a `gist:read`-capable token, otherwise
@@ -616,6 +618,10 @@ paths:
         commit a force push left behind. The lines must be numbered lines that the
         gist page shows for that file at that commit: Markdown, CSV, mermaid,
         notebook, image and binary files have none. Other lines return `422`.
+
+        To reply to a line comment, send `in_reply_to_id` instead of lines.
+        Only a line comment that is not itself a reply can be replied to, and a
+        reply has no lines of its own. Other replies return `422`.
       requestBody:
         required: true
         content:
@@ -671,11 +677,16 @@ paths:
       description: |
         **Required scope:** `gist:write`
 
-        Replaces the body of a comment. Only the author of the comment can
-        edit it, and not while the gist is archived; both cases return `403`.
+        Replaces the body of a comment, and resolves or reopens the thread a
+        line comment roots when `resolved` is sent. `body` can be left out when
+        `resolved` is sent. Only the author of the comment can change its body,
+        and any caller can resolve a thread. Neither is possible while the gist
+        is archived. Both refusals return `403`. `resolved` on a comment that
+        does not root a thread returns `422`.
 
-        The lines a comment is attached to cannot change: `path`, `commit_id`,
-        `start_line` and `line` in the request body are ignored.
+        The lines a comment is attached to and the comment it replies to cannot
+        change: `path`, `commit_id`, `start_line`, `line` and `in_reply_to_id`
+        in the request body are ignored.
       requestBody:
         required: true
         content:
@@ -700,9 +711,9 @@ paths:
       description: |
         **Required scope:** `gist:write`
 
-        Deletes a comment. The author of the comment, the owner of the gist and
-        admins can delete it, even on an archived gist; other callers get
-        `403`.
+        Deletes a comment, and the replies to it. The author of the comment, the
+        owner of the gist and admins can delete it, even on an archived gist;
+        other callers get `403`.
       responses:
         "204":
           description: The comment was deleted.
@@ -1169,18 +1180,26 @@ components:
         line:
           type: [integer, "null"]
           description: Last commented line, or null for a comment on the whole gist.
+        in_reply_to_id:
+          type: [integer, "null"]
+          description: The line comment this comment replies to, or null for a comment that is not a reply. A reply has null lines.
+        resolved:
+          type: boolean
+          description: Whether the thread this line comment roots is resolved. Always false for other comments.
         user: { $ref: "#/components/schemas/SimpleUser" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
     GistCommentRequest:
       type: object
-      description: Request body for updating a comment.
+      description: Request body for updating a comment. Send `body`, `resolved` or both.
       properties:
         body:
           type: string
           description: Markdown content of the comment. Must not be blank; at most 3000 characters.
-      required: [body]
+        resolved:
+          type: boolean
+          description: Resolve (true) or reopen (false) the thread the comment roots.
 
     GistCommentCreateRequest:
       type: object
@@ -1203,6 +1222,10 @@ components:
           type: integer
           minimum: 1
           description: Last commented line.
+        in_reply_to_id:
+          type: integer
+          minimum: 1
+          description: Line comment to reply to. Excludes the line fields.
       required: [body]
 
     GistCreateFileInput:

@@ -82,7 +82,11 @@ func CreateComment(ctx *context.Context) error {
 		return ctx.ErrorJson(403, "This gist is archived and is read-only", nil)
 	}
 
-	dto, err := bindCommentInput(ctx)
+	req, err := bindCommentInput(ctx)
+	if err != nil {
+		return err
+	}
+	dto, err := validateCommentInput(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -92,15 +96,16 @@ func CreateComment(ctx *context.Context) error {
 		UserID:  ctx.User.ID,
 		Content: dto.Content,
 	}
-	if anchor := dto.LineAnchor(); anchor != nil {
-		err := handlers.AttachLineAnchor(g, c, anchor)
-		if errors.Is(err, handlers.ErrInvalidLineAnchor) {
-			return ctx.ErrorJson(422, err.Error(), nil)
-		} else if err != nil {
-			return ctx.ErrorJson(500, "failed to validate comment lines", err)
-		}
+	err = handlers.AttachComment(g, c, dto.LineAnchor(), dto.ParentID)
+	if errors.Is(err, handlers.ErrInvalidLineAnchor) || errors.Is(err, handlers.ErrInvalidReply) {
+		return ctx.ErrorJson(422, err.Error(), nil)
+	} else if err != nil {
+		return ctx.ErrorJson(500, "failed to place comment", err)
 	}
-	if err := c.Create(); err != nil {
+	err = c.Create()
+	if errors.Is(err, db.ErrThreadGone) {
+		return ctx.ErrorJson(422, err.Error(), nil)
+	} else if err != nil {
 		return ctx.ErrorJson(500, "failed to create comment", err)
 	}
 	c.User = *ctx.User
@@ -112,10 +117,13 @@ func CreateComment(ctx *context.Context) error {
 }
 
 // UpdateComment handles PATCH /api/gists/:uuid/comments/:id.
-// Replaces the comment's body. The lines it is attached to cannot change, so
-// line fields in the request are ignored. Only the comment's author can edit
-// it (403 otherwise, the comment being visible); an archived gist → 403, an
-// empty or too long body → 422.
+// Replaces the comment's body, and resolves or reopens the thread it roots
+// when `resolved` is sent. The lines it is attached to and the comment it
+// replies to cannot change, so those fields in the request are ignored. Only
+// the comment's author can change its body (403 otherwise, the comment being
+// visible), and any caller can resolve. An archived gist → 403, an empty or
+// too long body → 422, neither `body` nor `resolved` → 422, `resolved` on a
+// comment that does not root a thread → 422.
 func UpdateComment(ctx *context.Context) error {
 	g, err := lookupGistByUUID(ctx, ctx.Param("uuid"))
 	if err != nil {
@@ -125,21 +133,36 @@ func UpdateComment(ctx *context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !c.CanEdit(ctx.User) {
+
+	req, err := bindCommentInput(ctx)
+	if err != nil {
+		return err
+	}
+	editsBody := req.Body != nil || req.Resolved == nil
+	if editsBody && !c.CanEdit(ctx.User) {
 		return ctx.ErrorJson(403, "You are not the author of this comment", nil)
 	}
 	if g.Archived {
 		return ctx.ErrorJson(403, "This gist is archived and is read-only", nil)
 	}
-
-	dto, err := bindCommentInput(ctx)
-	if err != nil {
-		return err
+	if req.Resolved != nil && !c.IsThreadRoot() {
+		return ctx.ErrorJson(422, "Only line comments that are not replies can be resolved", nil)
 	}
 
-	c.Content = dto.Content
-	if err := c.Update(); err != nil {
-		return ctx.ErrorJson(500, "failed to update comment", err)
+	if editsBody {
+		dto, err := validateCommentInput(ctx, req)
+		if err != nil {
+			return err
+		}
+		c.Content = dto.Content
+		if err := c.Update(); err != nil {
+			return ctx.ErrorJson(500, "failed to update comment", err)
+		}
+	}
+	if req.Resolved != nil {
+		if err := c.SetResolved(*req.Resolved); err != nil {
+			return ctx.ErrorJson(500, "failed to resolve comment", err)
+		}
 	}
 	return ctx.JSON(200, c.ToAPI(apiBaseURL(ctx), g))
 }
@@ -183,20 +206,29 @@ func lookupComment(ctx *context.Context, g *db.Gist) (*db.GistComment, error) {
 	return c, nil
 }
 
-// bindCommentInput binds the JSON body and runs it through the same
-// normalization and validation as the web form. Returns an HTTP-ready error
-// envelope on failure (422).
-func bindCommentInput(ctx *context.Context) (*db.GistCommentDTO, error) {
+// bindCommentInput binds the JSON body. Returns an HTTP-ready error envelope
+// on failure (422).
+func bindCommentInput(ctx *context.Context) (*types.GistCommentInput, error) {
 	var req types.GistCommentInput
 	if err := ctx.Bind(&req); err != nil {
 		return nil, ctx.ErrorJson(422, "could not bind data", nil)
 	}
+	return &req, nil
+}
+
+// validateCommentInput runs the request through the same normalization and
+// validation as the web form. Returns an HTTP-ready error envelope on failure
+// (422).
+func validateCommentInput(ctx *context.Context, req *types.GistCommentInput) (*db.GistCommentDTO, error) {
 	dto := &db.GistCommentDTO{
-		Content:   req.Body,
 		FileName:  req.Path,
 		CommitSha: req.CommitID,
 		LineStart: req.Line,
 		LineEnd:   req.Line,
+		ParentID:  req.InReplyToID,
+	}
+	if req.Body != nil {
+		dto.Content = *req.Body
 	}
 	if req.StartLine != nil {
 		dto.LineStart = *req.StartLine

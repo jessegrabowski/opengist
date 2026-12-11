@@ -149,5 +149,7 @@ func (comment *GistComment) ToAPI(baseURL string, gist *Gist) types.GistComment 
 		out.StartLine = &anchor.LineStart
 		out.Line = &anchor.LineEnd
 	}
+	out.InReplyToID = comment.ParentID
+	out.Resolved = comment.IsResolved()
 	return out
 }

@@ -418,3 +418,95 @@ func TestComments_API_Disabled(t *testing.T) {
 	s.APIRequest(t, "PATCH", commentURI(g.Uuid, c.ID), otherWrite, map[string]string{"body": "hi"}, 403)
 	s.APIRequest(t, "DELETE", commentURI(g.Uuid, c.ID), otherWrite, nil, 403)
 }
+
+func TestCommentThreads_API(t *testing.T) {
+	s := setupGetGist(t)
+	s.Register(t, "third")
+	s.Logout()
+
+	_, g, _, _ := s.CreateGistAs(t, "owner", "0")
+	otherWrite := apiTokenFor(t, s, "other", db.ReadWritePermission)
+	thirdWrite := apiTokenFor(t, s, "third", db.ReadWritePermission)
+	sha, err := g.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	var root types.GistComment
+	s.APIRequestUnmarshal(t, "POST", "/api/gists/"+g.Uuid+"/comments", otherWrite, map[string]interface{}{
+		"body": "on file.txt", "path": "file.txt", "commit_id": sha, "line": 1,
+	}, &root, 201)
+	require.Nil(t, root.InReplyToID)
+	require.False(t, root.Resolved)
+	wholeGist := postCommentAPI(t, s, otherWrite, g.Uuid, "on the whole gist")
+
+	var reply types.GistComment
+	t.Run("Reply", func(t *testing.T) {
+		s.APIRequestUnmarshal(t, "POST", "/api/gists/"+g.Uuid+"/comments", thirdWrite, map[string]interface{}{
+			"body": "a reply", "in_reply_to_id": root.ID,
+		}, &reply, 201)
+		require.Equal(t, root.ID, *reply.InReplyToID)
+		require.Nil(t, reply.Path)
+
+		var listed []types.GistComment
+		s.APIRequestUnmarshal(t, "GET", "/api/gists/"+g.Uuid+"/comments", "", nil, &listed, 200)
+		require.Len(t, listed, 3)
+		require.Equal(t, root.ID, *listed[2].InReplyToID)
+	})
+
+	t.Run("InvalidReply", func(t *testing.T) {
+		for name, body := range map[string]map[string]interface{}{
+			"ToCommentOnWholeGist": {"body": "no", "in_reply_to_id": wholeGist.ID},
+			"WithLines":            {"body": "no", "in_reply_to_id": root.ID, "path": "file.txt", "commit_id": sha, "line": 1},
+		} {
+			t.Run(name, func(t *testing.T) {
+				s.APIRequest(t, "POST", "/api/gists/"+g.Uuid+"/comments", thirdWrite, body, 422)
+			})
+		}
+	})
+
+	t.Run("AnyCallerCanResolve", func(t *testing.T) {
+		var resolved types.GistComment
+		s.APIRequestUnmarshal(t, "PATCH", commentURI(g.Uuid, root.ID), thirdWrite, map[string]interface{}{"resolved": true}, &resolved, 200)
+		require.True(t, resolved.Resolved)
+		require.Equal(t, "on file.txt", resolved.Body)
+
+		var reopened types.GistComment
+		s.APIRequestUnmarshal(t, "PATCH", commentURI(g.Uuid, root.ID), thirdWrite, map[string]interface{}{"resolved": false}, &reopened, 200)
+		require.False(t, reopened.Resolved)
+	})
+
+	t.Run("OnlyTheAuthorChangesTheBody", func(t *testing.T) {
+		s.APIRequest(t, "PATCH", commentURI(g.Uuid, root.ID), thirdWrite, map[string]interface{}{"resolved": true, "body": "rewritten"}, 403)
+	})
+
+	t.Run("AuthorChangesBodyAndResolves", func(t *testing.T) {
+		s.APIRequest(t, "PATCH", commentURI(g.Uuid, root.ID), otherWrite, map[string]interface{}{"resolved": true, "body": ""}, 422)
+
+		var updated types.GistComment
+		s.APIRequestUnmarshal(t, "PATCH", commentURI(g.Uuid, root.ID), otherWrite, map[string]interface{}{"resolved": true, "body": "rewritten"}, &updated, 200)
+		require.Equal(t, "rewritten", updated.Body)
+		require.True(t, updated.Resolved)
+	})
+
+	t.Run("OnlyThreadsCanBeResolved", func(t *testing.T) {
+		for name, id := range map[string]uint{"WholeGist": wholeGist.ID, "Reply": reply.ID} {
+			t.Run(name, func(t *testing.T) {
+				s.APIRequest(t, "PATCH", commentURI(g.Uuid, id), otherWrite, map[string]interface{}{"resolved": true}, 422)
+			})
+		}
+	})
+
+	t.Run("ArchivedGist", func(t *testing.T) {
+		require.NoError(t, g.SetArchived(true))
+		defer func() { require.NoError(t, g.SetArchived(false)) }()
+		s.APIRequest(t, "PATCH", commentURI(g.Uuid, root.ID), thirdWrite, map[string]interface{}{"resolved": true}, 403)
+	})
+
+	t.Run("DeletingTheThreadDeletesItsReplies", func(t *testing.T) {
+		s.APIRequest(t, "DELETE", commentURI(g.Uuid, root.ID), otherWrite, nil, 204)
+
+		var listed []types.GistComment
+		s.APIRequestUnmarshal(t, "GET", "/api/gists/"+g.Uuid+"/comments", "", nil, &listed, 200)
+		require.Len(t, listed, 1)
+		require.Equal(t, wholeGist.ID, listed[0].ID)
+	})
+}

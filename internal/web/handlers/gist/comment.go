@@ -20,13 +20,20 @@ const (
 	commentsPerPage = 30
 )
 
-// Comments lists every comment posted on the gist, oldest first, paginated.
+// Comments lists the comments of the gist's bottom list, oldest first,
+// paginated: the comments on the whole gist, and the line comments that are
+// not placed inline at HEAD.
 func Comments(ctx *context.Context) error {
 	gist := ctx.GetData("gist").(*db.Gist)
 
 	pageInt := handlers.GetPage(ctx)
 
-	comments, err := gist.GetCommentsPage(db.UnanchoredComments, pageInt-1, commentsPerPage+1, commentsPerPage)
+	headBlobHashes, err := gist.BlobHashes("HEAD")
+	if err != nil {
+		return ctx.ErrorRes(500, "Error fetching files", err)
+	}
+
+	comments, err := gist.GetCommentsPage(db.UnplacedComments(headBlobHashes), pageInt-1, commentsPerPage+1, commentsPerPage)
 	if err != nil {
 		return ctx.ErrorRes(500, "Error fetching comments", err)
 	}
@@ -187,17 +194,22 @@ func redirectToComment(ctx *context.Context, gist *db.Gist, comment *db.GistComm
 }
 
 // commentPage returns the page of the comments page listing the comment, or 0
-// if the gist page shows it: a line comment, or one of the last comments.
+// if the gist page shows it: inline at HEAD, or as one of the last comments.
 func commentPage(gist *db.Gist, comment *db.GistComment) (int, error) {
-	if comment.LineAnchor() != nil {
-		return 0, nil
-	}
-
-	position, err := comment.Position(db.UnanchoredComments)
+	headBlobHashes, err := gist.BlobHashes("HEAD")
 	if err != nil {
 		return 0, err
 	}
-	total, err := gist.CountComments(db.UnanchoredComments)
+	if comment.IsPlacedAt(headBlobHashes) {
+		return 0, nil
+	}
+
+	bottomList := db.UnplacedComments(headBlobHashes)
+	position, err := comment.Position(bottomList)
+	if err != nil {
+		return 0, err
+	}
+	total, err := gist.CountComments(bottomList)
 	if err != nil {
 		return 0, err
 	}

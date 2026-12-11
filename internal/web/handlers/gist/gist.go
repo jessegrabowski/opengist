@@ -41,22 +41,9 @@ func GistIndex(ctx *context.Context) error {
 	renderedFiles := render.RenderFiles(files)
 
 	if !config.C.DisableComments {
-		// One more than shown, to know if there are older ones on the comments page
-		comments, err := gist.GetLastComments(db.UnanchoredComments, lastCommentsCount+1)
-		if err != nil {
+		if err := setGistPageComments(ctx, gist, revision, files); err != nil {
 			return ctx.ErrorRes(500, "Error fetching comments", err)
 		}
-		if len(comments) > lastCommentsCount {
-			comments = comments[1:]
-			ctx.SetData("moreComments", true)
-		}
-		ctx.SetData("comments", render.RenderComments(comments))
-
-		lineComments, err := gist.GetComments(db.AnchoredComments)
-		if err != nil {
-			return ctx.ErrorRes(500, "Error fetching line comments", err)
-		}
-		ctx.SetData("lineComments", render.RenderComments(lineComments))
 	}
 
 	ctx.SetData("page", "code")
@@ -67,6 +54,75 @@ func GistIndex(ctx *context.Context) error {
 	ctx.SetData("htmlTitle", gist.Title)
 	setGistCSP(ctx)
 	return ctx.Html("gist.html")
+}
+
+// setGistPageComments sets the line comments placed inline at the revision,
+// as lineThreads, and the last comments of the bottom list, as comments. The
+// bottom list is measured against HEAD and leaves out what the page already
+// shows inline.
+func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, files []*git.File) error {
+	viewedBlobHashes := blobHashes(files)
+	bottomList := db.UnplacedComments(viewedBlobHashes)
+	if revision != "HEAD" {
+		headBlobHashes, err := gist.BlobHashes("HEAD")
+		if err != nil {
+			return err
+		}
+		bottomList = db.UnplacedComments(headBlobHashes, viewedBlobHashes)
+	}
+
+	placed, err := gist.GetComments(db.PlacedComments(viewedBlobHashes))
+	if err != nil {
+		return err
+	}
+	lineThreads := map[string]map[int][]*render.RenderedComment{}
+	for _, comment := range render.RenderComments(placed) {
+		anchor := comment.LineAnchor()
+		fileName := placedFileName(viewedBlobHashes, anchor.FileName, *comment.BlobHash)
+		threads := lineThreads[fileName]
+		if threads == nil {
+			threads = map[int][]*render.RenderedComment{}
+			lineThreads[fileName] = threads
+		}
+		threads[int(anchor.LineEnd)] = append(threads[int(anchor.LineEnd)], comment)
+	}
+	ctx.SetData("lineThreads", lineThreads)
+
+	// One more than shown, to know if there are older ones on the comments page
+	comments, err := gist.GetLastComments(bottomList, lastCommentsCount+1)
+	if err != nil {
+		return err
+	}
+	if len(comments) > lastCommentsCount {
+		comments = comments[1:]
+		ctx.SetData("moreComments", true)
+	}
+	ctx.SetData("comments", render.RenderComments(comments))
+	return nil
+}
+
+// blobHashes maps the name of each of the files to its blob hash.
+func blobHashes(files []*git.File) map[string]string {
+	hashes := make(map[string]string, len(files))
+	for _, file := range files {
+		hashes[file.Filename] = file.Hash
+	}
+	return hashes
+}
+
+// placedFileName returns the name of the page's file that a comment on
+// fileName with blobHash is placed on. It is fileName, unless the database
+// compares names case-insensitively and the file was renamed only in case.
+func placedFileName(blobHashes map[string]string, fileName string, blobHash string) string {
+	if _, ok := blobHashes[fileName]; ok {
+		return fileName
+	}
+	for name, hash := range blobHashes {
+		if strings.EqualFold(name, fileName) && hash == blobHash {
+			return name
+		}
+	}
+	return fileName
 }
 
 func GistJson(ctx *context.Context) error {

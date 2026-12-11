@@ -2,12 +2,14 @@ package git
 
 import (
 	"bufio"
+	"fmt"
 	"github.com/stretchr/testify/require"
 	"github.com/thomiceli/opengist/internal/config"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -150,6 +152,38 @@ func TestIsInHistory(t *testing.T) {
 		require.NoError(t, err, sha)
 		require.Equal(t, want, inHistory, sha)
 	}
+}
+
+func TestBlobHashes(t *testing.T) {
+	SetupTest(t)
+	defer TeardownTest(t)
+
+	// ls-tree sorts names bytewise, so the non-ASCII names come last: the first
+	// is the last file listed, and the second is cut by the file limit
+	files := map[string]string{"中文名.txt": "中文内容", "中文名2.txt": "cut"}
+	for i := range maxFiles - 1 {
+		files[fmt.Sprintf("file%02d.txt", i)] = strconv.Itoa(i)
+	}
+	CommitToBare(t, "thomas", "gist1", files)
+
+	hashes, err := BlobHashes("thomas", "gist1", "HEAD")
+	require.NoError(t, err)
+	require.Len(t, hashes, maxFiles)
+	require.Contains(t, hashes, "中文名.txt")
+	require.NotContains(t, hashes, "中文名2.txt")
+	for name, hash := range hashes {
+		out, err := exec.Command("git", "-C", RepositoryPath("thomas", "gist1"), "rev-parse", "HEAD:"+name).Output()
+		require.NoError(t, err, name)
+		require.Equal(t, strings.TrimSpace(string(out)), hash, name)
+	}
+
+	catFiles, _, err := CatFileBatch("thomas", "gist1", "HEAD", true)
+	require.NoError(t, err)
+	catHashes := make(map[string]string, len(catFiles))
+	for _, file := range catFiles {
+		catHashes[file.Name] = file.Hash
+	}
+	require.Equal(t, catHashes, hashes)
 }
 
 func TestContent(t *testing.T) {

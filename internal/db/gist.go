@@ -822,6 +822,16 @@ func (gist *Gist) ResolveRevision(revision string) (string, error) {
 	return git.ResolveRevision(gist.User.Username, gist.Uuid, revision)
 }
 
+// BlobHashes maps the name of each file that Files lists at revision, with
+// truncate set, to its blob hash, without reading the files.
+func (gist *Gist) BlobHashes(revision string) (map[string]string, error) {
+	hashes, err := git.BlobHashes(gist.User.Username, gist.Uuid, revision)
+	if exiterr, ok := err.(*exec.ExitError); ok && exiterr.ExitCode() == 128 {
+		return nil, &git.RevisionNotFoundError{}
+	}
+	return hashes, err
+}
+
 func (gist *Gist) IsInHistory(sha string) (bool, error) {
 	return git.IsInHistory(gist.User.Username, gist.Uuid, sha)
 }

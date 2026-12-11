@@ -172,18 +172,29 @@ func GetFilesOfRepository(user string, gist string, revision string) ([]string, 
 	return slice[:len(slice)-1], nil
 }
 
-type catFileBatch struct {
-	Name, Hash, Content string
-	Size                uint64
-	Truncated           bool
+// maxFiles is how many files of a gist are read when the listing is truncated.
+const maxFiles = 50
+
+// BlobHashes maps the name of each file at revision to its blob hash, for the
+// same files as CatFileBatch with truncate set.
+func BlobHashes(user string, gist string, revision string) (map[string]string, error) {
+	files, _, err := listTree(user, gist, revision, true)
+	if err != nil {
+		return nil, err
+	}
+
+	hashes := make(map[string]string, len(files))
+	for _, file := range files {
+		hashes[file.Name] = file.Hash
+	}
+	return hashes, nil
 }
 
-func CatFileBatch(user string, gist string, revision string, truncate bool) ([]*catFileBatch, bool, error) {
-	repositoryPath := RepositoryPath(user, gist)
-	maxFiles := 50
-
+// listTree returns the name, blob hash and size of each file at revision, at
+// most maxFiles of them if truncate is set, and whether any were left out.
+func listTree(user string, gist string, revision string, truncate bool) ([]*catFileBatch, bool, error) {
 	lsTreeCmd := exec.Command("git", "ls-tree", "-l", "--end-of-options", revision)
-	lsTreeCmd.Dir = repositoryPath
+	lsTreeCmd.Dir = RepositoryPath(user, gist)
 
 	var lsTreeStderr bytes.Buffer
 	lsTreeCmd.Stderr = &lsTreeStderr
@@ -240,8 +251,23 @@ func CatFileBatch(user string, gist string, revision string, truncate bool) ([]*
 		return nil, false, waitErr
 	}
 
+	return fileMap, gistTruncated, nil
+}
+
+type catFileBatch struct {
+	Name, Hash, Content string
+	Size                uint64
+	Truncated           bool
+}
+
+func CatFileBatch(user string, gist string, revision string, truncate bool) ([]*catFileBatch, bool, error) {
+	fileMap, gistTruncated, err := listTree(user, gist, revision, truncate)
+	if err != nil {
+		return nil, false, err
+	}
+
 	catFileCmd := exec.Command("git", "cat-file", "--batch")
-	catFileCmd.Dir = repositoryPath
+	catFileCmd.Dir = RepositoryPath(user, gist)
 	stdin, err := catFileCmd.StdinPipe()
 	if err != nil {
 		return nil, false, err

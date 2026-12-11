@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/thomiceli/opengist/internal/config"
 	"github.com/thomiceli/opengist/internal/db"
+	"github.com/thomiceli/opengist/internal/git"
 	webtest "github.com/thomiceli/opengist/internal/web/test"
 )
 
@@ -169,8 +171,9 @@ func TestCreateComment(t *testing.T) {
 		resp = s.Request(t, "GET", gistPath, nil, 200)
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
-		require.Contains(t, string(body), "On code")
-		require.Contains(t, string(body), `id="`+commentAnchor[1:]+`"`)
+		// the thread is the row right after line 1
+		require.Regexp(t, `(?s)id="file-file-txt-1"[^<]*</td><td class="line-code[^>]*>[^<]*</td></tr><tr class="line-thread">.*id="`+commentAnchor[1:]+`"`, string(body))
+		require.NotContains(t, string(body), "comment-outdated")
 		require.Contains(t, string(body), `href="/`+username+"/"+identifier+"/rev/"+sha+`#file-file-txt-1"`)
 		require.Contains(t, string(body), "file.txt:1 @ "+sha[:7])
 	})
@@ -245,7 +248,7 @@ func TestCreateComment(t *testing.T) {
 		body, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
 		require.Contains(t, string(body), "main.py:2-3 @ "+sha[:7])
-		require.Contains(t, string(body), "/rev/"+sha+`#file-main-py-2"`)
+		require.Contains(t, string(body), "/rev/"+sha+`#file-main-py-2-3"`)
 	})
 
 	t.Run("ArchivedGist", func(t *testing.T) {
@@ -407,7 +410,7 @@ func TestDeleteComment(t *testing.T) {
 			"line_start": {"1"},
 			"line_end":   {"1"},
 		}, 302)
-		comments, err := gist.GetComments(db.AnchoredComments)
+		comments, err := gist.GetComments(db.AllComments)
 		require.NoError(t, err)
 		require.Len(t, comments, 1)
 		requireNbComments(t, username, identifier, 1)
@@ -524,10 +527,14 @@ func TestCommentsPagination(t *testing.T) {
 
 	sha, err := gist.ResolveRevision("HEAD")
 	require.NoError(t, err)
+	files, _, err := gist.Files(sha, false)
+	require.NoError(t, err)
+	fileTxtHash := files[slices.IndexFunc(files, func(file *git.File) bool { return file.Filename == "file.txt" })].Hash
 
 	// 36 comments: the gist page shows the last 5, the comments page lists the
 	// first 30 on page 1 and the last 6 on page 2. A line comment after every
-	// sixth one is left out of both, and of the positions they are paged by.
+	// sixth one is placed inline, so it is left out of both, and of the
+	// positions they are paged by.
 	comments := make([]*db.GistComment, 36)
 	for i := range comments {
 		comments[i] = &db.GistComment{GistID: gist.ID, UserID: alice.ID, Content: fmt.Sprintf("Comment %02d.", i+1)}
@@ -536,6 +543,7 @@ func TestCommentsPagination(t *testing.T) {
 		if (i+1)%6 == 0 {
 			lineComment := &db.GistComment{GistID: gist.ID, UserID: alice.ID, Content: fmt.Sprintf("Line comment %02d.", i+1)}
 			lineComment.SetLineAnchor(db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1})
+			lineComment.SetAnchoredCode(fileTxtHash, "hello world")
 			require.NoError(t, lineComment.Create())
 		}
 	}
@@ -614,4 +622,158 @@ func TestCommentsPagination(t *testing.T) {
 		// 35 comments left, and the 6 line comments
 		requireNbComments(t, username, identifier, 41)
 	})
+}
+
+func TestLineCommentPlacement(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	s.Register(t, "thomas")
+	s.Register(t, "alice")
+	_, gist, username, identifier := s.CreateGist(t, "0")
+	gistPath := "/" + username + "/" + identifier
+	firstSha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	s.Login(t, "alice")
+	s.Request(t, "POST", gistPath+"/comments", url.Values{
+		"content":    {"On this line"},
+		"file_name":  {"file.txt"},
+		"commit_sha": {firstSha},
+		"line_start": {"1"},
+		"line_end":   {"1"},
+	}, 302)
+	comments, err := gist.GetComments(db.AllComments)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	commentAnchor := "comment-" + strconv.FormatUint(uint64(comments[0].ID), 10)
+	commentId := `id="` + commentAnchor + `"`
+
+	getBody := func(uri string) string {
+		resp := s.Request(t, "GET", uri, nil, 200)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+	editGist := func(fileTxt, otherfileTxt string) {
+		s.Login(t, "thomas")
+		s.Request(t, "POST", gistPath+"/edit", url.Values{
+			"title":   {"Test"},
+			"name":    {"file.txt", "otherfile.txt"},
+			"content": {fileTxt, otherfileTxt},
+		}, 302)
+	}
+
+	t.Run("InlineAfterEditToAnotherFile", func(t *testing.T) {
+		editGist("hello world", "other content, edited")
+
+		body := getBody(gistPath)
+		require.Contains(t, body, `<tr class="line-thread">`)
+		require.Contains(t, body, commentId)
+		require.NotContains(t, body, "comment-outdated")
+	})
+
+	t.Run("OutdatedAfterEditToItsFile", func(t *testing.T) {
+		editGist("hello there", "other content, edited")
+
+		body := getBody(gistPath)
+		require.NotContains(t, body, `<tr class="line-thread">`)
+		require.Contains(t, body, commentId)
+		require.Contains(t, body, `class="comment-outdated`)
+		require.Contains(t, body, ">hello world</pre>")
+
+		require.Contains(t, getBody(gistPath+"/comments"), commentId)
+		resp := s.Request(t, "GET", commentPath(username, identifier, comments[0]), nil, 302)
+		require.Equal(t, gistPath+"#"+commentAnchor, resp.Header.Get("Location"))
+	})
+
+	t.Run("InlineAtItsRevision", func(t *testing.T) {
+		body := getBody(gistPath + "/rev/" + firstSha)
+		require.Contains(t, body, `<tr class="line-thread">`)
+		// outdated at HEAD, but shown inline here, so not also in the bottom list
+		require.Equal(t, 1, strings.Count(body, commentId))
+		require.NotContains(t, body, "comment-outdated")
+	})
+
+	t.Run("OutdatedAtHeadAndAtTheRevision", func(t *testing.T) {
+		thereSha, err := gist.ResolveRevision("HEAD")
+		require.NoError(t, err)
+		editGist("hello again", "other content, edited")
+
+		body := getBody(gistPath + "/rev/" + thereSha)
+		require.NotContains(t, body, `<tr class="line-thread">`)
+		require.Equal(t, 1, strings.Count(body, commentId))
+		require.Contains(t, body, `class="comment-outdated`)
+	})
+
+	t.Run("WithoutBlobHashIsOutdated", func(t *testing.T) {
+		alice, err := db.GetUserByUsername("alice")
+		require.NoError(t, err)
+		headSha, err := gist.ResolveRevision("HEAD")
+		require.NoError(t, err)
+		comment := &db.GistComment{GistID: gist.ID, UserID: alice.ID, Content: "No blob hash"}
+		comment.SetLineAnchor(db.LineAnchor{FileName: "file.txt", CommitSha: headSha, LineStart: 1, LineEnd: 1})
+		require.NoError(t, comment.Create())
+		id := `id="comment-` + strconv.FormatUint(uint64(comment.ID), 10) + `"`
+
+		body := getBody(gistPath)
+		require.Equal(t, 1, strings.Count(body, id))
+		require.Regexp(t, `(?s)<section id="comments".*`+id, body)
+		require.Contains(t, getBody(gistPath+"/comments"), id)
+	})
+
+	t.Run("OutdatedBeforeTheLastCommentsIsOnCommentsPage", func(t *testing.T) {
+		s.Login(t, "alice")
+		// the gist page shows the last 5
+		for i := range 5 {
+			s.Request(t, "POST", gistPath+"/comments", url.Values{"content": {fmt.Sprintf("Later %d", i)}}, 302)
+		}
+
+		resp := s.Request(t, "GET", commentPath(username, identifier, comments[0]), nil, 302)
+		require.Equal(t, gistPath+"/comments?page=1#"+commentAnchor, resp.Header.Get("Location"))
+	})
+}
+
+func TestLineCommentRange(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	s.Register(t, "thomas")
+	s.Login(t, "thomas")
+	resp := s.Request(t, "POST", "/", url.Values{
+		"title":   {"Test"},
+		"name":    {"notes.txt"},
+		"content": {"one\ntwo\nthree"},
+		"private": {"0"},
+	}, 302)
+	gistPath := resp.Header.Get("Location")
+	location := strings.Split(strings.TrimPrefix(gistPath, "/"), "/")
+	gist, err := db.GetGist(location[0], location[1])
+	require.NoError(t, err)
+	sha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	for _, comment := range []struct{ content, lineStart, lineEnd string }{
+		{"First on one and two", "1", "2"},
+		{"Then on two", "2", "2"},
+	} {
+		s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":    {comment.content},
+			"file_name":  {"notes.txt"},
+			"commit_sha": {sha},
+			"line_start": {comment.lineStart},
+			"line_end":   {comment.lineEnd},
+		}, 302)
+	}
+
+	resp = s.Request(t, "GET", gistPath, nil, 200)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	lineRow := func(line int) string {
+		return fmt.Sprintf(`id="file-notes-txt-%d"[^<]*</td><td class="line-code[^>]*>[^<]*</td></tr>`, line)
+	}
+	// both comments sit under their last line, line 2, in posting order
+	require.NotRegexp(t, lineRow(1)+`<tr class="line-thread">`, string(body))
+	require.Regexp(t, `(?s)`+lineRow(2)+`<tr class="line-thread">.*First on one and two.*Then on two.*`+lineRow(3), string(body))
 }

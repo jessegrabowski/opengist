@@ -8,13 +8,6 @@
         <span class="badge-secondary">{{ .gist.NbComments }}</span>
     </h2>
 
-    {{ if .lineComments }}
-    <h3 class="text-sm font-semibold">{{ .locale.Tr "gist.comments.on-code" }}</h3>
-    {{ range $comment := .lineComments }}
-    {{ template "gist_comment" (dict "comment" $comment "page" $) }}
-    {{ end }}
-    {{ end }}
-
     {{ if .moreComments }}
     <div class="flex justify-center">
         <a href="{{ .c.ExternalUrl }}/{{ .gist.User.Username }}/{{ .gist.Identifier }}/comments" class="btn-sm-outline">{{ .locale.Tr "gist.comments.view-more" }}</a>
@@ -55,10 +48,12 @@
 
 {{/* A comment, .comment, with the controls to edit and delete it, for the page
      data .page. The date links to the comment permalink, which redirects to
-     wherever the comment is shown. */}}
+     wherever the comment is shown. A line comment shown in a list rather than
+     .inline under its lines is outdated, and shows the code it was made on. */}}
 {{ define "gist_comment" }}
 {{ $comment := .comment }}
 {{ $page := .page }}
+{{ $inline := .inline }}
 <article id="comment-{{ $comment.ID }}" class="bg-card overflow-hidden rounded-lg border">
     <header class="bg-muted/40 flex items-center gap-2 border-b px-4 py-2 text-sm">
         <div class="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-1">
@@ -73,7 +68,7 @@
             {{ if eq $comment.UserID $page.gist.UserID }}<span class="badge-outline">{{ $page.locale.Tr "gist.comments.owner" }}</span>{{ end }}
             <a href="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}" hx-boost="false" class="text-muted-foreground hover:underline" title="{{ humanDate $comment.CreatedAt }}">{{ $page.locale.Tr "gist.comments.commented" }} {{ $comment.CreatedAt | humanTimeDiff }}</a>
             {{ if $comment.IsEdited }}<span class="text-muted-foreground" title="{{ humanDate $comment.UpdatedAt }}">· {{ $page.locale.Tr "gist.comments.edited" }}</span>{{ end }}
-            {{ with $comment.LineAnchor }}<a href="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/rev/{{ .CommitSha }}#file-{{ slug .FileName }}-{{ .LineStart }}" class="text-muted-foreground font-mono hover:underline">{{ .FileName }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }} @ {{ .ShortSha }}</a>{{ end }}
+            {{ with $comment.LineAnchor }}<a href="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/rev/{{ .CommitSha }}#file-{{ slug .FileName }}-{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }}" class="text-muted-foreground font-mono hover:underline">{{ .FileName }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }} @ {{ .ShortSha }}</a>{{ if not $inline }}<span class="comment-outdated badge-outline">{{ $page.locale.Tr "gist.comments.outdated" }}</span>{{ end }}{{ end }}
         </div>
 
         {{ if $page.userLogged }}
@@ -97,6 +92,9 @@
         {{ end }}
     </header>
 
+    {{ if and (not $inline) $comment.Excerpt }}
+    <pre class="bg-muted/40 overflow-x-auto border-b px-4 py-2 font-mono text-xs">{{ $comment.Excerpt }}</pre>
+    {{ end }}
     <div id="comment-body-{{ $comment.ID }}" class="markdown markdown-body px-4 py-3">{{ $comment.HTML | safe }}</div>
 
     {{ if and $page.userLogged (not $page.gist.Archived) ($comment.CanEdit $page.userLogged) }}

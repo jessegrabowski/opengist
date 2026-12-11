@@ -1,7 +1,7 @@
 package db
 
 import (
-	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -83,7 +83,7 @@ func (comment *GistComment) SetAnchoredCode(blobHash string, excerpt string) {
 // first, with their author preloaded.
 func (gist *Gist) GetComments(scope CommentScope) ([]*GistComment, error) {
 	var comments []*GistComment
-	err := scope.apply(db.Preload("User")).
+	err := scope(db.Preload("User")).
 		Where("gist_id = ?", gist.ID).
 		Order("created_at asc, id asc").
 		Find(&comments).Error
@@ -91,28 +91,61 @@ func (gist *Gist) GetComments(scope CommentScope) ([]*GistComment, error) {
 }
 
 // CommentScope selects which of a gist's comments a query returns.
-type CommentScope int
+type CommentScope func(query *gorm.DB) *gorm.DB
 
-const (
-	AllComments CommentScope = iota
-	// UnanchoredComments are the comments on the whole gist, which the bottom
-	// of the gist page and the comments page list.
-	UnanchoredComments
-	// AnchoredComments are the comments attached to lines of a file.
-	AnchoredComments
-)
+// AllComments selects every comment.
+func AllComments(query *gorm.DB) *gorm.DB {
+	return query
+}
 
-func (scope CommentScope) apply(query *gorm.DB) *gorm.DB {
-	switch scope {
-	case UnanchoredComments:
-		return query.Where("file_name IS NULL")
-	case AnchoredComments:
-		return query.Where("file_name IS NOT NULL")
-	case AllComments:
+// PlacedComments selects the line comments placed inline at a revision: those
+// whose file has, at that revision, the blob hash the comment was made on.
+// blobHashes maps the name of each file at the revision to its blob hash.
+func PlacedComments(blobHashes map[string]string) CommentScope {
+	return func(query *gorm.DB) *gorm.DB {
+		condition, args := placedCondition(blobHashes)
+		return query.Where(condition, args...)
+	}
+}
+
+// UnplacedComments selects the comments on the whole gist and the line
+// comments placed at none of the revisions whose blob hashes are given, as in
+// PlacedComments.
+func UnplacedComments(blobHashesByRevision ...map[string]string) CommentScope {
+	return func(query *gorm.DB) *gorm.DB {
+		for _, blobHashes := range blobHashesByRevision {
+			condition, args := placedCondition(blobHashes)
+			query = query.Where("(file_name IS NULL OR blob_hash IS NULL OR NOT "+condition+")", args...)
+		}
 		return query
 	}
-	_ = query.AddError(fmt.Errorf("unknown comment scope %d", scope))
-	return query
+}
+
+// IsPlacedAt reports whether the comment is placed inline at the revision whose
+// blob hashes are given, as in PlacedComments.
+func (comment *GistComment) IsPlacedAt(blobHashes map[string]string) bool {
+	if comment.FileName == nil || comment.BlobHash == nil {
+		return false
+	}
+	blobHash, ok := blobHashes[*comment.FileName]
+	return ok && blobHash == *comment.BlobHash
+}
+
+// placedCondition returns a SQL condition, and its arguments, that holds for
+// a comment whose file name and blob hash are one of the pairs of blobHashes.
+func placedCondition(blobHashes map[string]string) (string, []interface{}) {
+	if len(blobHashes) == 0 {
+		return "(1 = 0)", nil
+	}
+
+	fileNames := slices.Sorted(maps.Keys(blobHashes))
+	pairs := make([]string, 0, len(fileNames))
+	args := make([]interface{}, 0, 2*len(fileNames))
+	for _, fileName := range fileNames {
+		pairs = append(pairs, "(file_name = ? AND blob_hash = ?)")
+		args = append(args, fileName, blobHashes[fileName])
+	}
+	return "(" + strings.Join(pairs, " OR ") + ")", args
 }
 
 // GetCommentsPage returns a page of the gist's comments in scope, oldest
@@ -121,7 +154,7 @@ func (scope CommentScope) apply(query *gorm.DB) *gorm.DB {
 // used for the offset arithmetic.
 func (gist *Gist) GetCommentsPage(scope CommentScope, offset int, limit int, perPage int) ([]*GistComment, error) {
 	var comments []*GistComment
-	err := scope.apply(db.Preload("User")).
+	err := scope(db.Preload("User")).
 		Where("gist_id = ?", gist.ID).
 		Order("created_at asc, id asc").
 		Limit(limit).
@@ -134,7 +167,7 @@ func (gist *Gist) GetCommentsPage(scope CommentScope, offset int, limit int, per
 // oldest first, with their author preloaded.
 func (gist *Gist) GetLastComments(scope CommentScope, n int) ([]*GistComment, error) {
 	var comments []*GistComment
-	err := scope.apply(db.Preload("User")).
+	err := scope(db.Preload("User")).
 		Where("gist_id = ?", gist.ID).
 		Order("created_at desc, id desc").
 		Limit(n).
@@ -145,7 +178,7 @@ func (gist *Gist) GetLastComments(scope CommentScope, n int) ([]*GistComment, er
 
 func (gist *Gist) CountComments(scope CommentScope) (int64, error) {
 	var count int64
-	err := scope.apply(db.Model(&GistComment{})).Where("gist_id = ?", gist.ID).Count(&count).Error
+	err := scope(db.Model(&GistComment{})).Where("gist_id = ?", gist.ID).Count(&count).Error
 	return count, err
 }
 
@@ -153,7 +186,7 @@ func (gist *Gist) CountComments(scope CommentScope) (int64, error) {
 // this one, in the same oldest first order as GetCommentsPage.
 func (comment *GistComment) Position(scope CommentScope) (int64, error) {
 	var count int64
-	err := scope.apply(db.Model(&GistComment{})).
+	err := scope(db.Model(&GistComment{})).
 		Where("gist_id = ? AND (created_at < ? OR (created_at = ? AND id < ?))",
 			comment.GistID, comment.CreatedAt, comment.CreatedAt, comment.ID).
 		Count(&count).Error

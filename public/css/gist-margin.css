@@ -1,0 +1,116 @@
+/*
+ * The comment margin beside a gist file (see gist-margin.ts). Below lg the
+ * margin is a block under the file that only a new comment's form uses.
+ */
+.commentable > .comment-margin:not(:has(.margin-item)) {
+    display: none;
+}
+
+.commentable > .comment-margin > .margin-item {
+    margin-top: 1rem;
+}
+
+@media (width >= 64rem) {
+    .commentable {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 20rem;
+        column-gap: 3.5rem;
+        align-items: start;
+    }
+
+    .commentable > .comment-margin,
+    .commentable > .comment-margin:not(:has(.margin-item)) {
+        display: block;
+        position: relative;
+    }
+
+    .commentable > .comment-margin > .margin-item {
+        position: absolute;
+        left: 0;
+        right: 0;
+        margin-top: 0;
+        transition: top 120ms ease-out;
+    }
+
+    .comment-margin > .margin-comment-button {
+        position: absolute;
+        left: -2.75rem;
+        z-index: 10;
+    }
+
+    .margin-active tr.line-thread {
+        display: none;
+    }
+
+    /* kept for the keyboard, which can't hover, and shown when focused */
+    .margin-active .cell-comment-open:not(:focus-visible) {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
+
+.comment-margin form.margin-item {
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.12);
+}
+
+/* clear of the sticky page header (h-14) when scrolled into view */
+.comment-thread,
+.comment-thread article,
+.comment-margin form {
+    scroll-margin-top: 4.5rem;
+    scroll-margin-bottom: 1rem;
+}
+
+/* a draft sits over the threads stacked level with the same code */
+.comment-margin .margin-draft {
+    z-index: 20;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+
+.comment-margin .margin-lifted {
+    position: absolute;
+    left: 0;
+    right: 0;
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+
+.jupyter-cell-container.comment-target {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+    border-radius: 0.375rem;
+}
+
+.table-code td.comment-target {
+    background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+}
+
+/* Numbered lines of a notebook's code cells, which take comments. */
+.jupyter.notebook .cell-line {
+    display: block;
+}
+
+.jupyter.notebook .cell-line-num {
+    display: inline-block;
+    min-width: 2.5em;
+    padding-right: 1em;
+    text-align: right;
+    color: var(--muted-foreground);
+    cursor: pointer;
+    user-select: none;
+}
+
+.jupyter.notebook .cell-line-num:hover,
+.jupyter.notebook .cell-line-num:focus-visible {
+    color: var(--foreground);
+}
+
+.jupyter.notebook .cell-line.selected,
+.jupyter.notebook .cell-line.comment-target {
+    background-color: color-mix(in oklab, var(--primary) 18%, transparent);
+}

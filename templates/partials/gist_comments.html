@@ -70,14 +70,18 @@
         {{ if and $comment.IsThreadRoot $page.userLogged (not $page.gist.Archived) }}
         <div class="ml-6 space-y-2">
             <div class="flex items-center gap-2">
-                <button type="button" class="btn-sm-outline" _="on click toggle .hidden on #comment-reply-{{ $comment.ID }}">{{ $page.locale.Tr "gist.comments.reply" }}</button>
-                <form method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/{{ if $comment.IsResolved }}unresolve{{ else }}resolve{{ end }}" hx-boost="false" class="inline-flex">
+                <button type="button" class="btn-sm-outline" data-draft="comment-reply-{{ $comment.ID }}" _="on click toggle .hidden on #comment-reply-{{ $comment.ID }}">{{ $page.locale.Tr "gist.comments.reply" }}</button>
+                <form method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/{{ if $comment.IsResolved }}unresolve{{ else }}resolve{{ end }}" hx-boost="false"
+                      hx-post="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/{{ if $comment.IsResolved }}unresolve{{ else }}resolve{{ end }}" hx-target="closest .comment-thread" hx-swap="outerHTML" class="inline-flex">
                     {{ $page.csrfHtml }}
+                    <input type="hidden" name="inline" value="{{ if $inline }}true{{ end }}" />
                     <button type="submit" class="btn-sm-ghost">{{ if $comment.IsResolved }}{{ $page.locale.Tr "gist.comments.unresolve" }}{{ else }}{{ $page.locale.Tr "gist.comments.resolve" }}{{ end }}</button>
                 </form>
             </div>
-            <form id="comment-reply-{{ $comment.ID }}" method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments" hx-boost="false" class="bg-card hidden space-y-3 rounded-lg border p-4">
+            <form id="comment-reply-{{ $comment.ID }}" method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments" hx-boost="false"
+                  hx-post="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments" hx-target="closest .comment-thread" hx-swap="outerHTML" class="bg-card hidden space-y-3 rounded-lg border p-4">
                 {{ $page.csrfHtml }}
+                <input type="hidden" name="inline" value="{{ if $inline }}true{{ end }}" />
                 <input type="hidden" name="parent_id" value="{{ $comment.ID }}" />
                 {{ template "gist_comment_editor" (dict "content" "" "locale" $page.locale) }}
                 <div class="flex items-center justify-end gap-2">
@@ -129,14 +133,16 @@
         {{ if $page.userLogged }}
         <div class="flex shrink-0 items-center gap-1">
             {{ if and (not $page.gist.Archived) ($comment.CanEdit $page.userLogged) }}
-            <button type="button" class="btn-sm-icon-ghost" aria-label="{{ $page.locale.Tr "gist.comments.edit" }}" title="{{ $page.locale.Tr "gist.comments.edit" }}"
+            <button type="button" class="btn-sm-icon-ghost" aria-label="{{ $page.locale.Tr "gist.comments.edit" }}" title="{{ $page.locale.Tr "gist.comments.edit" }}" data-draft="comment-edit-{{ $comment.ID }}"
                     _="on click toggle .hidden on #comment-body-{{ $comment.ID }} then toggle .hidden on #comment-edit-{{ $comment.ID }}">
                 <svg class="size-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.12 2.12 0 0 1 3 3L12 15l-4 1 1-4Z"/></svg>
             </button>
             {{ end }}
             {{ if $comment.CanDelete $page.userLogged $page.gist }}
-            <form method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/delete" hx-boost="false" class="inline-flex">
+            <form method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/delete" hx-boost="false"
+                  hx-post="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/delete" hx-swap="none" data-comment-delete class="inline-flex">
                 {{ $page.csrfHtml }}
+                <input type="hidden" name="inline" value="{{ if $inline }}true{{ end }}" />
                 <button type="submit" class="btn-sm-icon-ghost text-destructive" aria-label="{{ $page.locale.Tr "gist.comments.delete" }}" title="{{ $page.locale.Tr "gist.comments.delete" }}"
                         _="on click if not window.confirm('{{ if $comment.Replies }}{{ $page.locale.Tr "gist.comments.delete-thread-confirm" }}{{ else }}{{ $page.locale.Tr "gist.comments.delete-confirm" }}{{ end }}') halt the event">
                     <svg class="size-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
@@ -153,12 +159,14 @@
     <div id="comment-body-{{ $comment.ID }}" class="markdown markdown-body px-4 py-3">{{ $comment.HTML | safe }}</div>
 
     {{ if and $page.userLogged (not $page.gist.Archived) ($comment.CanEdit $page.userLogged) }}
-    <form id="comment-edit-{{ $comment.ID }}" method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/edit" hx-boost="false" class="hidden space-y-3 p-4">
+    <form id="comment-edit-{{ $comment.ID }}" method="post" action="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/edit" hx-boost="false"
+          hx-post="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}/edit" hx-target="closest .comment-thread" hx-swap="outerHTML" class="hidden space-y-3 p-4">
         {{ $page.csrfHtml }}
+        <input type="hidden" name="inline" value="{{ if $inline }}true{{ end }}" />
         {{ template "gist_comment_editor" (dict "content" $comment.Content "locale" $page.locale) }}
         <div class="flex flex-wrap items-center justify-end gap-2">
             <button type="button" class="btn-sm-outline" hx-post="{{ $page.c.ExternalUrl }}/preview" hx-target="previous .comment-preview">{{ $page.locale.Tr "gist.new.preview" }}</button>
-            <button type="button" class="btn-sm-outline"
+            <button type="button" class="btn-sm-outline" data-draft="comment-edit-{{ $comment.ID }}"
                     _="on click toggle .hidden on #comment-body-{{ $comment.ID }} then toggle .hidden on #comment-edit-{{ $comment.ID }}">{{ $page.locale.Tr "gist.edit.cancel" }}</button>
             <button type="submit" class="btn-sm">{{ $page.locale.Tr "gist.edit.save" }}</button>
         </div>

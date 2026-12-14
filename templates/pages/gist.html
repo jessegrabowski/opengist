@@ -22,6 +22,13 @@
 
         {{ range $file := .files }}
         {{ $fileslug := slug $file.Filename }}
+        {{/* Files whose lines or cells take comments get a margin beside them, which gist-margin.ts fills. */}}
+        {{ $commentable := false }}
+        {{ if and (not $.c.DisableComments) $file.MimeType.IsText (ne $file.Content "") }}
+            {{ if isJupyter $file.Filename }}{{ $commentable = true }}
+            {{ else if not (or (eq $file.InternalType "CSVFile") (isMarkdown $file.Filename) (isMermaid $file.Filename) $file.MimeType.IsSVG) }}{{ $commentable = true }}{{ end }}
+        {{ end }}
+        <div class="file-row{{ if $commentable }} commentable{{ end }}">
         <article class="bg-card overflow-hidden rounded-lg border" data-file="{{ $file.Filename }}">
             <header class="bg-muted/40 flex items-center gap-2 border-b px-4 py-2">
                 <span class="flex min-w-0 flex-auto items-center gap-2 text-sm" id="file-{{ $fileslug }}">
@@ -118,6 +125,8 @@
                 {{ end }}
             </div>
         </article>
+        {{ if $commentable }}<aside class="comment-margin" aria-label="{{ $.locale.Tr "gist.comments.margin" }}"></aside>{{ end }}
+        </div>
         {{ end }}
     </div>
     {{ else }}
@@ -143,24 +152,30 @@
                 {{ template "gist_comment_editor" (dict "content" "" "locale" .locale) }}
                 <div class="flex items-center justify-end gap-2">
                     <button type="button" class="btn-sm-outline" hx-post="{{ .c.ExternalUrl }}/preview" hx-target="previous .comment-preview">{{ .locale.Tr "gist.new.preview" }}</button>
-                    <button type="button" class="line-comment-cancel btn-sm-outline">{{ .locale.Tr "gist.edit.cancel" }}</button>
+                    <button type="button" class="line-comment-cancel btn-sm-outline" data-comment-cancel>{{ .locale.Tr "gist.edit.cancel" }}</button>
                     <button type="submit" class="btn-sm">{{ .locale.Tr "gist.comments.comment" }}</button>
                 </div>
             </form>
         </td></tr>
     </template>
+    {{/* The button gist-margin.ts shows in a file's margin to add a comment. */}}
+    <template id="margin-comment-button">
+        <button type="button" class="margin-comment-button btn-icon rounded-full shadow-md" hidden><svg class="size-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/></svg></button>
+    </template>
     <template id="cell-comment-template">
-        <div class="cell-comment mt-3 font-sans">
-            <button type="button" class="cell-comment-open btn-sm-ghost">{{ .locale.Tr "gist.comments.comment-on-cell" }}</button>
+        <div class="cell-comment mt-3 font-sans" data-lines-label="{{ .locale.Tr "gist.comments.comment-on-lines" }}">
+            <button type="button" class="cell-comment-open btn-sm-outline"><svg class="size-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M8 12h8"/><path d="M12 8v8"/></svg><span class="cell-comment-label">{{ .locale.Tr "gist.comments.comment-on-cell" }}</span></button>
             <form method="post" action="{{ .c.ExternalUrl }}/{{ .gist.User.Username }}/{{ .gist.Identifier }}/comments" hx-boost="false" class="bg-card space-y-3 rounded-lg border p-4" hidden>
                 {{ .csrfHtml }}
                 <input type="hidden" name="file_name" />
                 <input type="hidden" name="commit_sha" value="{{ .commitSha }}" />
                 <input type="hidden" name="cell_id" />
+                <input type="hidden" name="line_start" />
+                <input type="hidden" name="line_end" />
                 {{ template "gist_comment_editor" (dict "content" "" "locale" .locale) }}
                 <div class="flex items-center justify-end gap-2">
                     <button type="button" class="btn-sm-outline" hx-post="{{ .c.ExternalUrl }}/preview" hx-target="previous .comment-preview">{{ .locale.Tr "gist.new.preview" }}</button>
-                    <button type="button" class="cell-comment-cancel btn-sm-outline">{{ .locale.Tr "gist.edit.cancel" }}</button>
+                    <button type="button" class="cell-comment-cancel btn-sm-outline" data-comment-cancel>{{ .locale.Tr "gist.edit.cancel" }}</button>
                     <button type="submit" class="btn-sm">{{ .locale.Tr "gist.comments.comment" }}</button>
                 </div>
             </form>

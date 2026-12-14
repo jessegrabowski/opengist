@@ -4,6 +4,7 @@
 @import "globals.css";
 @import "code-copy.css";
 @import "ipynb.css";
+@import "gist-margin.css";
 
 @source "../../templates/**/*.html";
 

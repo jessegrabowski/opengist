@@ -155,10 +155,12 @@ class IPynb {
 
 // Render every notebook on the page. Rendering replaces the source <pre> with
 // the rendered cells, so this is idempotent: once a notebook is mounted there is
-// no `.jupyter.notebook pre` left to match. That makes it safe to call again
-// after each hx-boost swap without double-processing already-rendered content.
+// no `.jupyter.notebook > pre[hidden]` left to match. The rendered code cells
+// hold <pre> elements of their own, so the selector names the source block
+// only. That makes it safe to call again after each hx-boost swap without
+// double-processing already-rendered content.
 export function initIpynb() {
-  document.querySelectorAll<HTMLElement>('.jupyter.notebook pre').forEach((el) => {
+  document.querySelectorAll<HTMLElement>('.jupyter.notebook > pre[hidden]').forEach((el) => {
     // The template ships a spinner (see gist.html) that shows the moment the
     // notebook is swapped in — including during an hx-boost navigation. Parsing
     // and highlighting a large notebook is synchronous and can block the main

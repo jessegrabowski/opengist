@@ -117,12 +117,15 @@ func TestAttachCellAnchor(t *testing.T) {
 		{"id": "fit-1", "cell_type": "code", "source": ["model = fit()\n", "model.summary()"]},
 		{"cell_type": "code", "source": "no id"}
 	], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}`
+	// past the 512 KiB the gist page shows of other files, which a notebook,
+	// whatever the case of its extension, is read whole past
+	bigNotebook := `{"cells": [{"id": "big", "cell_type": "code", "source": "x"}], "metadata": {"pad": "` + strings.Repeat("x", 600000) + `"}}`
 	s.Register(t, "thomas")
 	s.Login(t, "thomas")
 	resp := s.Request(t, "POST", "/", url.Values{
 		"title":   {"Test"},
-		"name":    {"analysis.ipynb", "broken.ipynb", "main.py"},
-		"content": {notebook, `{"cells": [`, "a = 1"},
+		"name":    {"analysis.ipynb", "broken.ipynb", "main.py", "BIG.IPYNB"},
+		"content": {notebook, `{"cells": [`, "a = 1", bigNotebook},
 		"private": {"0"},
 	}, 302)
 	location := strings.Split(strings.TrimPrefix(resp.Header.Get("Location"), "/"), "/")
@@ -143,6 +146,11 @@ func TestAttachCellAnchor(t *testing.T) {
 		require.Nil(t, comment.LineStart)
 		require.NotEmpty(t, *comment.BlobHash)
 		require.Equal(t, "model = fit()\nmodel.summary()", *comment.Excerpt)
+	})
+
+	t.Run("CellOfBigNotebookWithUpperCaseExtension", func(t *testing.T) {
+		comment := &db.GistComment{}
+		require.NoError(t, handlers.AttachAnchor(gist, comment, cell("BIG.IPYNB", sha, "big")))
 	})
 
 	for name, invalid := range map[string]*db.Anchor{

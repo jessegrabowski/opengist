@@ -16,6 +16,7 @@ import (
 	"github.com/thomiceli/opengist/internal/db"
 	"github.com/thomiceli/opengist/internal/git"
 	webtest "github.com/thomiceli/opengist/internal/web/test"
+	"gorm.io/gorm"
 )
 
 func postComment(t *testing.T, s *webtest.Server, username, identifier, content string, expectedCode int) *db.GistComment {
@@ -1121,6 +1122,153 @@ func TestThreadsInTheBottomList(t *testing.T) {
 	require.Regexp(t, `(?s)Outdated root.*Reply 6.*On the whole gist`, string(body))
 }
 
+// TestCommentsPostedByHtmx - a form htmx posts gets the thread back to put in
+// place of the old one, and a form that fails is loaded as a page with its
+// error.
+func TestCommentsPostedByHtmx(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	s.Register(t, "thomas")
+	s.Register(t, "alice")
+	_, gist, username, identifier := s.CreateGist(t, "0")
+	gistPath := "/" + username + "/" + identifier
+	sha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+	s.Login(t, "alice")
+
+	htmx := map[string]string{"HX-Request": "true"}
+	post := func(t *testing.T, path string, form url.Values) *http.Response {
+		return s.RequestWithHeaders(t, "POST", gistPath+path, form, 200, htmx)
+	}
+	read := func(t *testing.T, resp *http.Response) string {
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+	var root *db.GistComment
+
+	t.Run("NewThread", func(t *testing.T) {
+		body := read(t, post(t, "/comments", url.Values{
+			"content":    {"On line 1"},
+			"file_name":  {"file.txt"},
+			"commit_sha": {sha},
+			"line_start": {"1"},
+			"line_end":   {"1"},
+		}))
+		comments, err := gist.GetComments(db.AllComments)
+		require.NoError(t, err)
+		require.Len(t, comments, 1)
+		root = comments[0]
+
+		require.Regexp(t, `^\s*<div class="line-thread-item" data-line-start="1" data-line-end="1">\s*<div id="thread-`+strconv.FormatUint(uint64(root.ID), 10)+`"`, body)
+		require.NotContains(t, body, "<html")
+		require.NotContains(t, body, "comment-outdated")
+	})
+
+	t.Run("Reply", func(t *testing.T) {
+		body := read(t, post(t, "/comments", url.Values{
+			"content":   {"A reply"},
+			"parent_id": {strconv.FormatUint(uint64(root.ID), 10)},
+			"inline":    {"true"},
+		}))
+		// the whole thread, unwrapped, to replace the one shown
+		require.Regexp(t, `^\s*<div id="thread-`+strconv.FormatUint(uint64(root.ID), 10)+`"`, body)
+		require.Contains(t, body, "On line 1")
+		require.Contains(t, body, "A reply")
+	})
+
+	t.Run("ReplyInTheList", func(t *testing.T) {
+		body := read(t, post(t, "/comments", url.Values{
+			"content":   {"From the list"},
+			"parent_id": {strconv.FormatUint(uint64(root.ID), 10)},
+		}))
+		require.Contains(t, body, "comment-outdated")
+	})
+
+	t.Run("Resolve", func(t *testing.T) {
+		body := read(t, post(t, "/comments/"+strconv.FormatUint(uint64(root.ID), 10)+"/resolve", url.Values{"inline": {"true"}}))
+		// unwrapped, since it replaces a thread already in its wrapper
+		require.Regexp(t, `^\s*<div id="thread-`+strconv.FormatUint(uint64(root.ID), 10)+`"`, body)
+		require.Contains(t, body, "comment-resolved")
+		require.Contains(t, body, "/unresolve")
+	})
+
+	t.Run("ResolveAReplyIsLoadedAsAPage", func(t *testing.T) {
+		replies, err := gist.GetReplies([]uint{root.ID})
+		require.NoError(t, err)
+		reply := replies[root.ID][0]
+
+		resp := post(t, "/comments/"+strconv.FormatUint(uint64(reply.ID), 10)+"/resolve", nil)
+		// the thread is resolved, so the page shows it, not the reply
+		require.Equal(t, gistPath+"#thread-"+strconv.FormatUint(uint64(root.ID), 10), resp.Header.Get("HX-Redirect"))
+		require.Empty(t, read(t, resp))
+	})
+
+	t.Run("Edit", func(t *testing.T) {
+		body := read(t, post(t, "/comments/"+strconv.FormatUint(uint64(root.ID), 10)+"/edit", url.Values{
+			"content": {"Edited in place"},
+			"inline":  {"true"},
+		}))
+		require.Regexp(t, `^\s*<div id="thread-`+strconv.FormatUint(uint64(root.ID), 10)+`"`, body)
+		require.Contains(t, body, "Edited in place")
+	})
+
+	t.Run("DeleteReply", func(t *testing.T) {
+		replies, err := gist.GetReplies([]uint{root.ID})
+		require.NoError(t, err)
+		require.Len(t, replies[root.ID], 2)
+		deleted, kept := replies[root.ID][0], replies[root.ID][1]
+
+		body := read(t, post(t, "/comments/"+strconv.FormatUint(uint64(deleted.ID), 10)+"/delete", url.Values{"inline": {"true"}}))
+		// what is left of the thread
+		require.Regexp(t, `^\s*<div id="thread-`+strconv.FormatUint(uint64(root.ID), 10)+`"`, body)
+		require.NotContains(t, body, deleted.Content)
+		require.Contains(t, body, kept.Content)
+	})
+
+	t.Run("DeleteRoot", func(t *testing.T) {
+		thread := postComment(t, s, username, identifier, "To delete", 302)
+
+		resp := post(t, "/comments/"+strconv.FormatUint(uint64(thread.ID), 10)+"/delete", nil)
+		require.Empty(t, read(t, resp))
+		require.Empty(t, resp.Header.Get("HX-Redirect"))
+		_, err := db.GetGistComment(gist.ID, thread.ID)
+		require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	})
+
+	t.Run("InvalidIsLoadedAsAPage", func(t *testing.T) {
+		before, err := gist.GetComments(db.AllComments)
+		require.NoError(t, err)
+		resp := post(t, "/comments", url.Values{
+			"content":    {"Past the file"},
+			"file_name":  {"file.txt"},
+			"commit_sha": {sha},
+			"line_start": {"9"},
+			"line_end":   {"9"},
+		})
+		require.Equal(t, gistPath+"#comments", resp.Header.Get("HX-Redirect"))
+		after, err := gist.GetComments(db.AllComments)
+		require.NoError(t, err)
+		require.Len(t, after, len(before))
+
+		// the test server keeps only the session cookie, so send the flash back
+		var flashCookie string
+		for _, cookie := range resp.Cookies() {
+			if cookie.Name == "flash" {
+				flashCookie = cookie.Name + "=" + cookie.Value
+			}
+		}
+		page := s.RequestWithHeaders(t, "GET", gistPath, nil, 200, map[string]string{"Cookie": flashCookie})
+		require.Contains(t, read(t, page), "The commented lines do not exist")
+	})
+
+	t.Run("WithoutHtmx", func(t *testing.T) {
+		resp := s.Request(t, "POST", gistPath+"/comments/"+strconv.FormatUint(uint64(root.ID), 10)+"/unresolve", nil, 302)
+		require.Equal(t, gistPath+"#comment-"+strconv.FormatUint(uint64(root.ID), 10), resp.Header.Get("Location"))
+	})
+}
+
 func TestCellCommentPlacement(t *testing.T) {
 	s := webtest.Setup(t)
 	defer webtest.Teardown(t)
@@ -1326,6 +1474,29 @@ func TestCellCommentPlacement(t *testing.T) {
 		requireNbComments(t, location[0], location[1], 8)
 	})
 
+	// htmx gets a new thread wrapped as the page wraps one on its cell
+	t.Run("NewThreadPostedByHtmx", func(t *testing.T) {
+		s.Login(t, "alice")
+		// HEAD no longer has the cell, so the comments are on the first revision
+		post := func(lines ...string) string {
+			form := url.Values{
+				"content":    {"By htmx"},
+				"file_name":  {"analysis.ipynb"},
+				"commit_sha": {firstSha},
+				"cell_id":    {"fit-1"},
+			}
+			if len(lines) == 2 {
+				form["line_start"], form["line_end"] = []string{lines[0]}, []string{lines[1]}
+			}
+			resp := s.RequestWithHeaders(t, "POST", gistPath+"/comments", form, 200, map[string]string{"HX-Request": "true"})
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			return string(body)
+		}
+
+		require.Regexp(t, `^\s*<div class="cell-thread-item">\s*<div id="thread-`, post())
+		require.Regexp(t, `^\s*<div class="cell-thread-item" data-line-start="1" data-line-end="1">\s*<div id="thread-`, post("1", "1"))
+	})
 }
 
 func TestNotebookWithManyCells(t *testing.T) {

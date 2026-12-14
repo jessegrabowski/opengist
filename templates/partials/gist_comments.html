@@ -91,6 +91,16 @@
 </div>
 {{ end }}
 
+{{/* The thread .thread alone, the response to a form htmx posts, for the page
+     data it is executed with. A thread a new comment on lines or a cell
+     starts, .newThread, comes wrapped as the gist page wraps one there. */}}
+{{ define "gist_thread_response" }}
+{{ $wrap := and .newThread .thread.Anchor }}
+{{ if $wrap }}{{ with .thread.Anchor }}<div class="{{ if .IsCell }}cell{{ else }}line{{ end }}-thread-item"{{ if .HasLines }} data-line-start="{{ .LineStart }}" data-line-end="{{ .LineEnd }}"{{ end }}>{{ end }}{{ end }}
+{{ template "gist_thread" (dict "comment" .thread "page" . "inline" .inline) }}
+{{ if $wrap }}</div>{{ end }}
+{{ end }}
+
 {{/* A comment, .comment, with the controls to edit and delete it, for the page
      data .page. The date links to the comment permalink, which redirects to
      wherever the comment is shown. A line comment shown in a list rather than

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/thomiceli/opengist/internal/config"
 	"github.com/thomiceli/opengist/internal/db"
 	"github.com/thomiceli/opengist/internal/i18n"
 	"github.com/thomiceli/opengist/internal/render"
@@ -64,13 +65,14 @@ func CommentPermalink(ctx *context.Context) error {
 	return redirectToComment(ctx, gist, comment)
 }
 
-// CreateComment posts a comment on the gist as the logged-in user.
+// CreateComment posts a comment on the gist as the logged-in user. Posted by
+// htmx, it responds with the thread of the comment.
 func CreateComment(ctx *context.Context) error {
 	gist := ctx.GetData("gist").(*db.Gist)
 
 	dto, ok := bindComment(ctx, gist)
 	if !ok {
-		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+		return redirect(ctx, gistUrl(gist)+"#comments")
 	}
 
 	comment := &db.GistComment{
@@ -81,28 +83,31 @@ func CreateComment(ctx *context.Context) error {
 	err := handlers.AttachComment(gist, comment, dto.Anchor(), dto.ParentID)
 	if errors.Is(err, handlers.ErrInvalidLineAnchor) {
 		ctx.AddFlash(ctx.Tr("validation.invalid-comment-lines"), "error")
-		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+		return redirect(ctx, gistUrl(gist)+"#comments")
 	} else if errors.Is(err, handlers.ErrInvalidCellAnchor) {
 		ctx.AddFlash(ctx.Tr("validation.invalid-comment-cell"), "error")
-		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+		return redirect(ctx, gistUrl(gist)+"#comments")
 	} else if errors.Is(err, handlers.ErrInvalidReply) {
 		ctx.AddFlash(ctx.Tr("validation.invalid-comment-reply"), "error")
-		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+		return redirect(ctx, gistUrl(gist)+"#comments")
 	} else if err != nil {
 		return ctx.ErrorRes(500, "Error placing comment", err)
 	}
 	err = comment.Create()
 	if errors.Is(err, db.ErrThreadGone) {
 		ctx.AddFlash(ctx.Tr("validation.invalid-comment-reply"), "error")
-		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+		return redirect(ctx, gistUrl(gist)+"#comments")
 	} else if err != nil {
 		return ctx.ErrorRes(500, "Error creating comment", err)
 	}
 
-	return redirectToComment(ctx, gist, comment)
+	// a form posted by htmx is on a thread shown inline, or adds one there
+	newThread := dto.ParentID == 0
+	return respondWithThread(ctx, gist, comment, newThread || ctx.FormValue("inline") == "true", newThread)
 }
 
-// EditComment changes the content of a comment. Only its author can.
+// EditComment changes the content of a comment. Only its author can. Posted
+// by htmx, it responds with the thread of the comment.
 func EditComment(ctx *context.Context) error {
 	gist := ctx.GetData("gist").(*db.Gist)
 
@@ -124,7 +129,7 @@ func EditComment(ctx *context.Context) error {
 		return ctx.ErrorRes(500, "Error updating comment", err)
 	}
 
-	return redirectToComment(ctx, gist, comment)
+	return respondWithThread(ctx, gist, comment, ctx.FormValue("inline") == "true", false)
 }
 
 // ResolveComment resolves the thread a comment on lines or a cell roots. Any
@@ -140,7 +145,8 @@ func UnresolveComment(ctx *context.Context) error {
 }
 
 // setResolved resolves or reopens the thread rooted by the comment of the :id
-// route param, and redirects to it.
+// route param, and redirects to it. Posted by htmx, it responds with the
+// thread.
 func setResolved(ctx *context.Context, resolved bool) error {
 	gist := ctx.GetData("gist").(*db.Gist)
 
@@ -156,11 +162,12 @@ func setResolved(ctx *context.Context, resolved bool) error {
 	if err = comment.SetResolved(resolved); err != nil {
 		return ctx.ErrorRes(500, "Error resolving comment", err)
 	}
-	return redirectToComment(ctx, gist, comment)
+	return respondWithThread(ctx, gist, comment, ctx.FormValue("inline") == "true", false)
 }
 
 // DeleteComment removes a comment, with its replies. Its author, the gist
-// owner and admins can.
+// owner and admins can. Posted by htmx, it responds with what is left of the
+// thread: nothing when the comment started it.
 func DeleteComment(ctx *context.Context) error {
 	gist := ctx.GetData("gist").(*db.Gist)
 
@@ -184,6 +191,13 @@ func DeleteComment(ctx *context.Context) error {
 
 	if err = comment.Delete(); err != nil {
 		return ctx.ErrorRes(500, "Error deleting comment", err)
+	}
+
+	if isHtmx(ctx) {
+		if comment.ParentID == nil {
+			return ctx.NoContent(200)
+		}
+		return respondWithThread(ctx, gist, root, ctx.FormValue("inline") == "true", false)
 	}
 
 	ctx.AddFlash(ctx.Tr("flash.gist.comment-deleted"), "success")
@@ -247,9 +261,53 @@ func redirectToComment(ctx *context.Context, gist *db.Gist, comment *db.GistComm
 		anchor = "#thread-" + strconv.FormatUint(uint64(root.ID), 10)
 	}
 	if page == 0 {
-		return ctx.RedirectTo(gistUrl(gist) + anchor)
+		return redirect(ctx, gistUrl(gist)+anchor)
 	}
-	return ctx.RedirectTo(commentsPageUrl(gist, page) + anchor)
+	return redirect(ctx, commentsPageUrl(gist, page)+anchor)
+}
+
+// isHtmx reports whether htmx sent the request, from a form posted without
+// reloading the page.
+func isHtmx(ctx *context.Context) bool {
+	return ctx.Request().Header.Get("HX-Request") == "true"
+}
+
+// redirect redirects to location. htmx is told to load it as a page, since it
+// would otherwise follow the redirect and swap the page in for the form.
+func redirect(ctx *context.Context, location string) error {
+	if !isHtmx(ctx) {
+		return ctx.RedirectTo(location)
+	}
+	ctx.Response().Header().Set("HX-Redirect", config.C.ExternalUrl+location)
+	return ctx.NoContent(200)
+}
+
+// respondWithThread responds to htmx with the thread of the comment, as shown
+// inline under what it is on or in a list. A new thread comes wrapped as the
+// page wraps a thread on lines or a cell. A request not sent by htmx is
+// redirected to the comment.
+func respondWithThread(ctx *context.Context, gist *db.Gist, comment *db.GistComment, inline bool, newThread bool) error {
+	if !isHtmx(ctx) {
+		return redirectToComment(ctx, gist, comment)
+	}
+
+	rootID := comment.ID
+	if comment.ParentID != nil {
+		rootID = *comment.ParentID
+	}
+	root, err := db.GetGistComment(gist.ID, rootID)
+	if err != nil {
+		return ctx.ErrorRes(500, "Error locating comment", err)
+	}
+	threads, err := renderThreads(gist, []*db.GistComment{root})
+	if err != nil {
+		return ctx.ErrorRes(500, "Error rendering comment", err)
+	}
+
+	ctx.SetData("thread", threads[0])
+	ctx.SetData("inline", inline)
+	ctx.SetData("newThread", newThread)
+	return ctx.Html("gist_thread_response")
 }
 
 // threadRoot returns the comment a reply replies to, which it is shown with,

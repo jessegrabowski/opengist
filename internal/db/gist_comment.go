@@ -38,9 +38,9 @@ type GistComment struct {
 	UpdatedAt  int64
 }
 
-// LineAnchor is a range of lines of a file at a commit, which a comment can
+// Anchor is a range of lines of a file at a commit, which a comment can
 // be attached to.
-type LineAnchor struct {
+type Anchor struct {
 	FileName  string
 	CommitSha string
 	LineStart uint
@@ -48,20 +48,20 @@ type LineAnchor struct {
 }
 
 // ShortSha returns the first 7 characters of the commit sha.
-func (anchor LineAnchor) ShortSha() string {
+func (anchor Anchor) ShortSha() string {
 	if len(anchor.CommitSha) < 7 {
 		return anchor.CommitSha
 	}
 	return anchor.CommitSha[:7]
 }
 
-// LineAnchor returns the lines the comment is attached to, or nil for a
+// Anchor returns the lines the comment is attached to, or nil for a
 // comment on the whole gist.
-func (comment *GistComment) LineAnchor() *LineAnchor {
+func (comment *GistComment) Anchor() *Anchor {
 	if comment.FileName == nil || comment.CommitSha == nil || comment.LineStart == nil || comment.LineEnd == nil {
 		return nil
 	}
-	return &LineAnchor{
+	return &Anchor{
 		FileName:  *comment.FileName,
 		CommitSha: *comment.CommitSha,
 		LineStart: *comment.LineStart,
@@ -69,8 +69,8 @@ func (comment *GistComment) LineAnchor() *LineAnchor {
 	}
 }
 
-// SetLineAnchor attaches the comment to the lines of anchor.
-func (comment *GistComment) SetLineAnchor(anchor LineAnchor) {
+// SetAnchor attaches the comment to the lines of anchor.
+func (comment *GistComment) SetAnchor(anchor Anchor) {
 	comment.FileName = &anchor.FileName
 	comment.CommitSha = &anchor.CommitSha
 	comment.LineStart = &anchor.LineStart
@@ -87,7 +87,7 @@ func (comment *GistComment) SetAnchoredCode(blobHash string, excerpt string) {
 // IsThreadRoot reports whether the comment roots a thread that can be replied
 // to and resolved: a line comment that is not a reply.
 func (comment *GistComment) IsThreadRoot() bool {
-	return comment.ParentID == nil && comment.LineAnchor() != nil
+	return comment.ParentID == nil && comment.Anchor() != nil
 }
 
 // IsResolved reports whether the thread the comment roots is resolved.
@@ -336,14 +336,14 @@ type GistCommentDTO struct {
 	ParentID  uint   `form:"parent_id"`
 }
 
-// LineAnchor returns the lines the comment is posted on, or nil when none of
+// Anchor returns the lines the comment is posted on, or nil when none of
 // the anchor fields is set. An anchor with only some of its fields set is
 // returned too, for validation to refuse.
-func (dto *GistCommentDTO) LineAnchor() *LineAnchor {
+func (dto *GistCommentDTO) Anchor() *Anchor {
 	if dto.FileName == "" && dto.CommitSha == "" && dto.LineStart == 0 && dto.LineEnd == 0 {
 		return nil
 	}
-	return &LineAnchor{
+	return &Anchor{
 		FileName:  dto.FileName,
 		CommitSha: dto.CommitSha,
 		LineStart: dto.LineStart,

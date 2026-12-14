@@ -9,18 +9,18 @@ import (
 
 func TestGistCommentLineAnchorNeedsEveryColumn(t *testing.T) {
 	comment := &db.GistComment{}
-	comment.SetLineAnchor(db.LineAnchor{FileName: "main.py", CommitSha: "abc1234def", LineStart: 2, LineEnd: 3})
-	require.Equal(t, &db.LineAnchor{FileName: "main.py", CommitSha: "abc1234def", LineStart: 2, LineEnd: 3}, comment.LineAnchor())
+	comment.SetAnchor(db.Anchor{FileName: "main.py", CommitSha: "abc1234def", LineStart: 2, LineEnd: 3})
+	require.Equal(t, &db.Anchor{FileName: "main.py", CommitSha: "abc1234def", LineStart: 2, LineEnd: 3}, comment.Anchor())
 
 	comment.LineEnd = nil
-	require.Nil(t, comment.LineAnchor())
+	require.Nil(t, comment.Anchor())
 }
 
 func TestGistCommentIsPlacedAt(t *testing.T) {
 	blobHashes := map[string]string{"main.py": "aaa", "other.py": "bbb"}
 	anchored := func(fileName string, blobHash string) *db.GistComment {
 		comment := &db.GistComment{}
-		comment.SetLineAnchor(db.LineAnchor{FileName: fileName, CommitSha: "abc1234def", LineStart: 1, LineEnd: 1})
+		comment.SetAnchor(db.Anchor{FileName: fileName, CommitSha: "abc1234def", LineStart: 1, LineEnd: 1})
 		comment.SetAnchoredCode(blobHash, "a = 1")
 		return comment
 	}

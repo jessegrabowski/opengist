@@ -16,7 +16,7 @@ var ErrInvalidReply = errors.New("replies can only be posted to a line comment o
 // whole gist. It returns ErrInvalidLineAnchor or ErrInvalidReply when the
 // comment can't be attached there. Other errors come from git or the
 // database.
-func AttachComment(gist *db.Gist, comment *db.GistComment, anchor *db.LineAnchor, parentID uint) error {
+func AttachComment(gist *db.Gist, comment *db.GistComment, anchor *db.Anchor, parentID uint) error {
 	switch {
 	case anchor != nil && parentID != 0:
 		return ErrInvalidReply

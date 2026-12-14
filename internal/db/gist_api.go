@@ -143,7 +143,7 @@ func (comment *GistComment) ToAPI(baseURL string, gist *Gist) types.GistComment 
 		CreatedAt: time.Unix(comment.CreatedAt, 0).UTC(),
 		UpdatedAt: time.Unix(comment.UpdatedAt, 0).UTC(),
 	}
-	if anchor := comment.LineAnchor(); anchor != nil {
+	if anchor := comment.Anchor(); anchor != nil {
 		out.Path = &anchor.FileName
 		out.CommitID = &anchor.CommitSha
 		out.StartLine = &anchor.LineStart

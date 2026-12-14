@@ -18,16 +18,16 @@ func TestAttachComment(t *testing.T) {
 	_, gist, _, _ := s.CreateGist(t, "0")
 	_, otherGist, _, _ := s.CreateGist(t, "0")
 
-	create := func(gist *db.Gist, anchor *db.LineAnchor, parentID uint) *db.GistComment {
+	create := func(gist *db.Gist, anchor *db.Anchor, parentID uint) *db.GistComment {
 		comment := &db.GistComment{GistID: gist.ID, UserID: gist.UserID, Content: "comment"}
 		require.NoError(t, handlers.AttachComment(gist, comment, anchor, parentID))
 		require.NoError(t, comment.Create())
 		return comment
 	}
-	lineOne := func(gist *db.Gist) *db.LineAnchor {
+	lineOne := func(gist *db.Gist) *db.Anchor {
 		sha, err := gist.ResolveRevision("HEAD")
 		require.NoError(t, err)
-		return &db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1}
+		return &db.Anchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1}
 	}
 
 	root := create(gist, lineOne(gist), 0)
@@ -36,12 +36,12 @@ func TestAttachComment(t *testing.T) {
 	otherRoot := create(otherGist, lineOne(otherGist), 0)
 
 	require.Equal(t, root.ID, *reply.ParentID)
-	require.Nil(t, reply.LineAnchor())
+	require.Nil(t, reply.Anchor())
 	require.Nil(t, wholeGist.ParentID)
-	require.Nil(t, wholeGist.LineAnchor())
+	require.Nil(t, wholeGist.Anchor())
 
 	for name, tc := range map[string]struct {
-		anchor   *db.LineAnchor
+		anchor   *db.Anchor
 		parentID uint
 	}{
 		"ToCommentOnWholeGist": {nil, wholeGist.ID},
@@ -54,7 +54,7 @@ func TestAttachComment(t *testing.T) {
 			comment := &db.GistComment{}
 			require.ErrorIs(t, handlers.AttachComment(gist, comment, tc.anchor, tc.parentID), handlers.ErrInvalidReply)
 			require.Nil(t, comment.ParentID)
-			require.Nil(t, comment.LineAnchor())
+			require.Nil(t, comment.Anchor())
 		})
 	}
 

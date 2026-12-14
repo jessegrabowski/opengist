@@ -78,7 +78,7 @@ func CreateComment(ctx *context.Context) error {
 		UserID:  ctx.User.ID,
 		Content: dto.Content,
 	}
-	err := handlers.AttachComment(gist, comment, dto.LineAnchor(), dto.ParentID)
+	err := handlers.AttachComment(gist, comment, dto.Anchor(), dto.ParentID)
 	if errors.Is(err, handlers.ErrInvalidLineAnchor) {
 		ctx.AddFlash(ctx.Tr("validation.invalid-comment-lines"), "error")
 		return ctx.RedirectTo(gistUrl(gist) + "#comments")

@@ -153,7 +153,7 @@ func TestCreateComment(t *testing.T) {
 		requireNbComments(t, username, identifier, 1)
 	})
 
-	t.Run("LineAnchor", func(t *testing.T) {
+	t.Run("Anchor", func(t *testing.T) {
 		_, gist, username, identifier := s.CreateGist(t, "0")
 		sha, err := gist.ResolveRevision("HEAD")
 		require.NoError(t, err)
@@ -170,7 +170,7 @@ func TestCreateComment(t *testing.T) {
 		comments, err := gist.GetComments(db.AllComments)
 		require.NoError(t, err)
 		require.Len(t, comments, 1)
-		require.Equal(t, &db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1}, comments[0].LineAnchor())
+		require.Equal(t, &db.Anchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1}, comments[0].Anchor())
 		require.Equal(t, "hello world", *comments[0].Excerpt)
 
 		gistPath := "/" + username + "/" + identifier
@@ -600,7 +600,7 @@ func TestCommentsPagination(t *testing.T) {
 
 		if (i+1)%6 == 0 {
 			lineComment := &db.GistComment{GistID: gist.ID, UserID: alice.ID, Content: fmt.Sprintf("Line comment %02d.", i+1)}
-			lineComment.SetLineAnchor(db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1})
+			lineComment.SetAnchor(db.Anchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1})
 			lineComment.SetAnchoredCode(fileTxtHash, "hello world")
 			require.NoError(t, lineComment.Create())
 		}
@@ -770,7 +770,7 @@ func TestLineCommentPlacement(t *testing.T) {
 		headSha, err := gist.ResolveRevision("HEAD")
 		require.NoError(t, err)
 		comment := &db.GistComment{GistID: gist.ID, UserID: alice.ID, Content: "No blob hash"}
-		comment.SetLineAnchor(db.LineAnchor{FileName: "file.txt", CommitSha: headSha, LineStart: 1, LineEnd: 1})
+		comment.SetAnchor(db.Anchor{FileName: "file.txt", CommitSha: headSha, LineStart: 1, LineEnd: 1})
 		require.NoError(t, comment.Create())
 		id := `id="comment-` + strconv.FormatUint(uint64(comment.ID), 10) + `"`
 

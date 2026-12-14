@@ -87,7 +87,7 @@ func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, f
 	}
 	lineThreads := map[string]map[int][]*render.RenderedComment{}
 	for _, comment := range placedThreads {
-		anchor := comment.LineAnchor()
+		anchor := comment.Anchor()
 		fileName := placedFileName(viewedBlobHashes, anchor.FileName, *comment.BlobHash)
 		threads := lineThreads[fileName]
 		if threads == nil {

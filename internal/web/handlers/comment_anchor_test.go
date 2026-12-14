@@ -36,8 +36,8 @@ func TestAttachLineAnchor(t *testing.T) {
 	require.NoError(t, err)
 	dangling := git.DanglingCommit(t, gist.User.Username, gist.Uuid)
 
-	anchor := func(fileName, commitSha string, lineStart, lineEnd uint) *db.LineAnchor {
-		return &db.LineAnchor{FileName: fileName, CommitSha: commitSha, LineStart: lineStart, LineEnd: lineEnd}
+	anchor := func(fileName, commitSha string, lineStart, lineEnd uint) *db.Anchor {
+		return &db.Anchor{FileName: fileName, CommitSha: commitSha, LineStart: lineStart, LineEnd: lineEnd}
 	}
 
 	files, _, err := gist.Files(sha, false)
@@ -48,7 +48,7 @@ func TestAttachLineAnchor(t *testing.T) {
 	}
 
 	for name, tc := range map[string]struct {
-		anchor  *db.LineAnchor
+		anchor  *db.Anchor
 		excerpt string
 	}{
 		"OneLine":      {anchor("main.py", sha, 2, 2), "b = 2"},
@@ -62,7 +62,7 @@ func TestAttachLineAnchor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			comment := &db.GistComment{}
 			require.NoError(t, handlers.AttachLineAnchor(gist, comment, tc.anchor))
-			require.Equal(t, tc.anchor, comment.LineAnchor())
+			require.Equal(t, tc.anchor, comment.Anchor())
 			require.Equal(t, blobHashes[tc.anchor.FileName], *comment.BlobHash)
 			require.Equal(t, tc.excerpt, *comment.Excerpt)
 		})
@@ -82,7 +82,7 @@ func TestAttachLineAnchor(t *testing.T) {
 		require.Equal(t, strings.Repeat("中", 1365), *comment.Excerpt)
 	})
 
-	for name, invalid := range map[string]*db.LineAnchor{
+	for name, invalid := range map[string]*db.Anchor{
 		"NoFileName":          anchor("", sha, 1, 1),
 		"NoCommit":            anchor("main.py", "", 1, 1),
 		"ShortSha":            anchor("main.py", sha[:7], 1, 1),
@@ -103,7 +103,7 @@ func TestAttachLineAnchor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			comment := &db.GistComment{}
 			require.ErrorIs(t, handlers.AttachLineAnchor(gist, comment, invalid), handlers.ErrInvalidLineAnchor)
-			require.Nil(t, comment.LineAnchor())
+			require.Nil(t, comment.Anchor())
 		})
 	}
 }

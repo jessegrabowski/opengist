@@ -106,7 +106,7 @@ func TestCreateComment_API(t *testing.T) {
 		}
 	})
 
-	t.Run("LineAnchor", func(t *testing.T) {
+	t.Run("Anchor", func(t *testing.T) {
 		ownerWrite := apiTokenFor(t, s, "owner", db.ReadWritePermission)
 		var lines types.Gist
 		s.APIRequestUnmarshal(t, "POST", "/api/gists", ownerWrite, map[string]interface{}{
@@ -234,7 +234,7 @@ func TestListAndGetComments_API(t *testing.T) {
 
 		general := postCommentAPI(t, s, otherWrite, gLines.Uuid, "on the gist")
 		lineComment := &db.GistComment{GistID: gLines.ID, UserID: owner.ID, Content: "on a line"}
-		lineComment.SetLineAnchor(db.LineAnchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1})
+		lineComment.SetAnchor(db.Anchor{FileName: "file.txt", CommitSha: sha, LineStart: 1, LineEnd: 1})
 		require.NoError(t, lineComment.Create())
 
 		var list []types.GistComment

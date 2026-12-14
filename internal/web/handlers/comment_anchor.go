@@ -24,18 +24,18 @@ const maxExcerptBytes = 4096
 // the numbered lines the page shows for that file. The file is read the way
 // the page reads it, so the page's file limit and truncation apply. Other
 // errors come from git.
-func AttachLineAnchor(gist *db.Gist, comment *db.GistComment, anchor *db.LineAnchor) error {
+func AttachLineAnchor(gist *db.Gist, comment *db.GistComment, anchor *db.Anchor) error {
 	file, err := anchoredFile(gist, anchor)
 	if err != nil {
 		return err
 	}
 
-	comment.SetLineAnchor(*anchor)
+	comment.SetAnchor(*anchor)
 	comment.SetAnchoredCode(file.Hash, excerpt(file.Content, anchor.LineStart, anchor.LineEnd))
 	return nil
 }
 
-func anchoredFile(gist *db.Gist, anchor *db.LineAnchor) (*git.File, error) {
+func anchoredFile(gist *db.Gist, anchor *db.Anchor) (*git.File, error) {
 	if anchor.LineStart == 0 || anchor.LineEnd < anchor.LineStart {
 		return nil, ErrInvalidLineAnchor
 	}

@@ -96,7 +96,7 @@ func CreateComment(ctx *context.Context) error {
 		UserID:  ctx.User.ID,
 		Content: dto.Content,
 	}
-	err = handlers.AttachComment(g, c, dto.LineAnchor(), dto.ParentID)
+	err = handlers.AttachComment(g, c, dto.Anchor(), dto.ParentID)
 	if errors.Is(err, handlers.ErrInvalidLineAnchor) || errors.Is(err, handlers.ErrInvalidReply) {
 		return ctx.ErrorJson(422, err.Error(), nil)
 	} else if err != nil {

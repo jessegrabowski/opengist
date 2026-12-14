@@ -971,7 +971,7 @@ func TestCommentThreads(t *testing.T) {
 
 		for _, parent := range []*db.GistComment{wholeGist, replies[root.ID][0]} {
 			resp := reply(parent.ID, "Not a thread", 302)
-			require.Contains(t, flashOf(t, resp), "Replies can only be posted to a line comment")
+			require.Contains(t, flashOf(t, resp), "Replies can only be posted to a comment on lines or a cell")
 		}
 		requireNbComments(t, username, identifier, 3)
 	})
@@ -1010,7 +1010,7 @@ func TestCommentThreads(t *testing.T) {
 	t.Run("OnlyThreadsCanBeResolved", func(t *testing.T) {
 		s.Login(t, "bob")
 		resp := s.Request(t, "POST", commentPath(username, identifier, wholeGist)+"/resolve", nil, 302)
-		require.Contains(t, flashOf(t, resp), "Only a line comment that is not itself a reply can be resolved")
+		require.Contains(t, flashOf(t, resp), "Only a comment on lines or a cell that is not itself a reply can be resolved")
 		notResolved, err := db.GetGistComment(gist.ID, wholeGist.ID)
 		require.NoError(t, err)
 		require.False(t, notResolved.IsResolved())

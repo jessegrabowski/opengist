@@ -146,7 +146,7 @@ func UpdateComment(ctx *context.Context) error {
 		return ctx.ErrorJson(403, "This gist is archived and is read-only", nil)
 	}
 	if req.Resolved != nil && !c.IsThreadRoot() {
-		return ctx.ErrorJson(422, "Only line comments that are not replies can be resolved", nil)
+		return ctx.ErrorJson(422, "Only comments on lines or a cell that are not replies can be resolved", nil)
 	}
 
 	if editsBody {

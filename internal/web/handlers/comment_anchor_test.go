@@ -61,7 +61,7 @@ func TestAttachLineAnchor(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			comment := &db.GistComment{}
-			require.NoError(t, handlers.AttachLineAnchor(gist, comment, tc.anchor))
+			require.NoError(t, handlers.AttachAnchor(gist, comment, tc.anchor))
 			require.Equal(t, tc.anchor, comment.Anchor())
 			require.Equal(t, blobHashes[tc.anchor.FileName], *comment.BlobHash)
 			require.Equal(t, tc.excerpt, *comment.Excerpt)
@@ -70,14 +70,14 @@ func TestAttachLineAnchor(t *testing.T) {
 
 	t.Run("LongExcerptIsCut", func(t *testing.T) {
 		comment := &db.GistComment{}
-		require.NoError(t, handlers.AttachLineAnchor(gist, comment, anchor("big.txt", sha, 1, 1000)))
+		require.NoError(t, handlers.AttachAnchor(gist, comment, anchor("big.txt", sha, 1, 1000)))
 		require.Len(t, *comment.Excerpt, 4096)
 		require.True(t, strings.HasPrefix(bigFile, *comment.Excerpt))
 	})
 
 	t.Run("LongExcerptIsCutBetweenCharacters", func(t *testing.T) {
 		comment := &db.GistComment{}
-		require.NoError(t, handlers.AttachLineAnchor(gist, comment, anchor("wide.txt", sha, 1, 1)))
+		require.NoError(t, handlers.AttachAnchor(gist, comment, anchor("wide.txt", sha, 1, 1)))
 		// 4096 bytes would end inside the 1366th three-byte character
 		require.Equal(t, strings.Repeat("中", 1365), *comment.Excerpt)
 	})
@@ -102,7 +102,61 @@ func TestAttachLineAnchor(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			comment := &db.GistComment{}
-			require.ErrorIs(t, handlers.AttachLineAnchor(gist, comment, invalid), handlers.ErrInvalidLineAnchor)
+			require.ErrorIs(t, handlers.AttachAnchor(gist, comment, invalid), handlers.ErrInvalidLineAnchor)
+			require.Nil(t, comment.Anchor())
+		})
+	}
+}
+
+func TestAttachCellAnchor(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	notebook := `{"cells": [
+		{"id": "intro", "cell_type": "markdown", "source": "# Fit"},
+		{"id": "fit-1", "cell_type": "code", "source": ["model = fit()\n", "model.summary()"]},
+		{"cell_type": "code", "source": "no id"}
+	], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}`
+	s.Register(t, "thomas")
+	s.Login(t, "thomas")
+	resp := s.Request(t, "POST", "/", url.Values{
+		"title":   {"Test"},
+		"name":    {"analysis.ipynb", "broken.ipynb", "main.py"},
+		"content": {notebook, `{"cells": [`, "a = 1"},
+		"private": {"0"},
+	}, 302)
+	location := strings.Split(strings.TrimPrefix(resp.Header.Get("Location"), "/"), "/")
+	gist, err := db.GetGist(location[0], location[1])
+	require.NoError(t, err)
+	sha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+	dangling := git.DanglingCommit(t, gist.User.Username, gist.Uuid)
+
+	cell := func(fileName, commitSha, cellID string) *db.Anchor {
+		return &db.Anchor{FileName: fileName, CommitSha: commitSha, CellID: cellID}
+	}
+
+	t.Run("CellOfNotebook", func(t *testing.T) {
+		comment := &db.GistComment{}
+		require.NoError(t, handlers.AttachAnchor(gist, comment, cell("analysis.ipynb", sha, "fit-1")))
+		require.Equal(t, cell("analysis.ipynb", sha, "fit-1"), comment.Anchor())
+		require.Nil(t, comment.LineStart)
+		require.NotEmpty(t, *comment.BlobHash)
+		require.Equal(t, "model = fit()\nmodel.summary()", *comment.Excerpt)
+	})
+
+	for name, invalid := range map[string]*db.Anchor{
+		"UnknownCell":        cell("analysis.ipynb", sha, "gone"),
+		"MalformedID":        cell("analysis.ipynb", sha, "fit 1"),
+		"NotANotebook":       cell("main.py", sha, "fit-1"),
+		"UnparsableNotebook": cell("broken.ipynb", sha, "fit-1"),
+		"UnknownFile":        cell("other.ipynb", sha, "fit-1"),
+		"CommitNotInHistory": cell("analysis.ipynb", dangling, "fit-1"),
+		"WithLines":          {FileName: "analysis.ipynb", CommitSha: sha, LineStart: 1, LineEnd: 1, CellID: "fit-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			comment := &db.GistComment{}
+			require.ErrorIs(t, handlers.AttachAnchor(gist, comment, invalid), handlers.ErrInvalidCellAnchor)
 			require.Nil(t, comment.Anchor())
 		})
 	}

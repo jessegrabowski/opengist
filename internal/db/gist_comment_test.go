@@ -16,6 +16,19 @@ func TestGistCommentLineAnchorNeedsEveryColumn(t *testing.T) {
 	require.Nil(t, comment.Anchor())
 }
 
+func TestGistCommentCellAnchor(t *testing.T) {
+	comment := &db.GistComment{}
+	comment.SetAnchor(db.Anchor{FileName: "main.py", CommitSha: "abc1234def", LineStart: 2, LineEnd: 3})
+	comment.SetAnchor(db.Anchor{FileName: "fit.ipynb", CommitSha: "abc1234def", CellID: "fit-1"})
+	require.Equal(t, &db.Anchor{FileName: "fit.ipynb", CommitSha: "abc1234def", CellID: "fit-1"}, comment.Anchor())
+	require.Nil(t, comment.LineStart)
+
+	// a row with both a cell and lines is no anchor
+	lineStart := uint(1)
+	comment.LineStart, comment.LineEnd = &lineStart, &lineStart
+	require.Nil(t, comment.Anchor())
+}
+
 func TestGistCommentIsPlacedAt(t *testing.T) {
 	files := db.RevisionFiles{BlobHashes: map[string]string{"main.py": "aaa", "other.py": "bbb"}}
 	anchored := func(fileName string, blobHash string) *db.GistComment {

@@ -13,11 +13,12 @@ import (
 
 // GistComment is a Markdown comment left by a user on a gist. Comments are
 // stored in the database only, not in the gist's git repository, and are
-// removed along with their gist or their author. A comment either has all of
-// FileName, CommitSha, LineStart and LineEnd, anchoring it to a range of lines
-// of a file at a commit, or none of them. An anchored comment also keeps the
-// file's BlobHash and an Excerpt of the commented lines at that commit, which
-// stay readable after the commit is gone. An anchored comment that is not a
+// removed along with their gist or their author. A comment either has
+// FileName and CommitSha, anchoring it to a file at a commit, or neither. An
+// anchored comment is on a range of lines of the file, LineStart to LineEnd,
+// or on the cell CellID of a notebook. It also keeps the file's BlobHash and
+// an Excerpt of the commented lines or cell at that commit, which stay
+// readable after the commit is gone. An anchored comment that is not a
 // reply roots a thread: other comments reply to it through ParentID, and it
 // can be resolved. Replies have no anchor of their own.
 type GistComment struct {
@@ -30,6 +31,7 @@ type GistComment struct {
 	CommitSha  *string
 	LineStart  *uint
 	LineEnd    *uint
+	CellID     *string
 	BlobHash   *string
 	Excerpt    *string
 	ParentID   *uint `gorm:"index"`
@@ -38,13 +40,19 @@ type GistComment struct {
 	UpdatedAt  int64
 }
 
-// Anchor is a range of lines of a file at a commit, which a comment can
-// be attached to.
+// Anchor is the part of a file at a commit that a comment can be attached to:
+// a range of lines, LineStart to LineEnd, or the notebook cell CellID.
 type Anchor struct {
 	FileName  string
 	CommitSha string
 	LineStart uint
 	LineEnd   uint
+	CellID    string
+}
+
+// IsCell reports whether the anchor is a notebook cell.
+func (anchor Anchor) IsCell() bool {
+	return anchor.CellID != ""
 }
 
 // ShortSha returns the first 7 characters of the commit sha.
@@ -55,26 +63,36 @@ func (anchor Anchor) ShortSha() string {
 	return anchor.CommitSha[:7]
 }
 
-// Anchor returns the lines the comment is attached to, or nil for a
-// comment on the whole gist.
+// Anchor returns the lines or the cell the comment is attached to, or nil for
+// a comment on the whole gist.
 func (comment *GistComment) Anchor() *Anchor {
-	if comment.FileName == nil || comment.CommitSha == nil || comment.LineStart == nil || comment.LineEnd == nil {
+	if comment.FileName == nil || comment.CommitSha == nil {
 		return nil
 	}
-	return &Anchor{
-		FileName:  *comment.FileName,
-		CommitSha: *comment.CommitSha,
-		LineStart: *comment.LineStart,
-		LineEnd:   *comment.LineEnd,
+	anchor := &Anchor{FileName: *comment.FileName, CommitSha: *comment.CommitSha}
+	switch {
+	case comment.CellID != nil && comment.LineStart == nil && comment.LineEnd == nil:
+		anchor.CellID = *comment.CellID
+	case comment.CellID == nil && comment.LineStart != nil && comment.LineEnd != nil:
+		anchor.LineStart = *comment.LineStart
+		anchor.LineEnd = *comment.LineEnd
+	default:
+		return nil
 	}
+	return anchor
 }
 
-// SetAnchor attaches the comment to the lines of anchor.
+// SetAnchor attaches the comment to the lines or the cell of anchor.
 func (comment *GistComment) SetAnchor(anchor Anchor) {
 	comment.FileName = &anchor.FileName
 	comment.CommitSha = &anchor.CommitSha
-	comment.LineStart = &anchor.LineStart
-	comment.LineEnd = &anchor.LineEnd
+	comment.LineStart, comment.LineEnd, comment.CellID = nil, nil, nil
+	if anchor.IsCell() {
+		comment.CellID = &anchor.CellID
+	} else {
+		comment.LineStart = &anchor.LineStart
+		comment.LineEnd = &anchor.LineEnd
+	}
 }
 
 // SetAnchoredCode keeps the blob hash of the commented file and the text of
@@ -85,7 +103,7 @@ func (comment *GistComment) SetAnchoredCode(blobHash string, excerpt string) {
 }
 
 // IsThreadRoot reports whether the comment roots a thread that can be replied
-// to and resolved: a line comment that is not a reply.
+// to and resolved: a comment on lines or a cell that is not a reply.
 func (comment *GistComment) IsThreadRoot() bool {
 	return comment.ParentID == nil && comment.Anchor() != nil
 }
@@ -161,7 +179,7 @@ func PlacedComments(files RevisionFiles) CommentScope {
 	}
 }
 
-// UnplacedComments selects the comments on the whole gist and the line
+// UnplacedComments selects the comments on the whole gist and the anchored
 // comments placed at none of the revisions of filesByRevision, as in
 // PlacedComments. Replies are left out: they are shown with their thread.
 func UnplacedComments(filesByRevision ...RevisionFiles) CommentScope {
@@ -178,7 +196,7 @@ func UnplacedComments(filesByRevision ...RevisionFiles) CommentScope {
 // IsPlacedAt reports whether the comment is placed inline at the revision of
 // files, as in PlacedComments.
 func (comment *GistComment) IsPlacedAt(files RevisionFiles) bool {
-	if comment.FileName == nil || comment.BlobHash == nil {
+	if comment.FileName == nil || comment.BlobHash == nil || comment.CellID != nil {
 		return false
 	}
 	blobHash, ok := files.BlobHashes[*comment.FileName]
@@ -186,21 +204,19 @@ func (comment *GistComment) IsPlacedAt(files RevisionFiles) bool {
 }
 
 // placedCondition returns a SQL condition, and its arguments, that holds for
-// a comment whose file name and blob hash are one of the pairs of
+// a line comment whose file name and blob hash are one of the pairs of
 // files.BlobHashes.
 func placedCondition(files RevisionFiles) (string, []interface{}) {
-	if len(files.BlobHashes) == 0 {
-		return "(1 = 0)", nil
-	}
-
-	fileNames := slices.Sorted(maps.Keys(files.BlobHashes))
-	pairs := make([]string, 0, len(fileNames))
-	args := make([]interface{}, 0, 2*len(fileNames))
-	for _, fileName := range fileNames {
-		pairs = append(pairs, "(file_name = ? AND blob_hash = ?)")
+	var alternatives []string
+	var args []interface{}
+	for _, fileName := range slices.Sorted(maps.Keys(files.BlobHashes)) {
+		alternatives = append(alternatives, "(cell_id IS NULL AND file_name = ? AND blob_hash = ?)")
 		args = append(args, fileName, files.BlobHashes[fileName])
 	}
-	return "(" + strings.Join(pairs, " OR ") + ")", args
+	if len(alternatives) == 0 {
+		return "(1 = 0)", nil
+	}
+	return "(" + strings.Join(alternatives, " OR ") + ")", args
 }
 
 // GetCommentsPage returns a page of the gist's comments in scope, oldest
@@ -340,14 +356,15 @@ type GistCommentDTO struct {
 	CommitSha string `form:"commit_sha"`
 	LineStart uint   `form:"line_start"`
 	LineEnd   uint   `form:"line_end"`
+	CellID    string `form:"cell_id"`
 	ParentID  uint   `form:"parent_id"`
 }
 
-// Anchor returns the lines the comment is posted on, or nil when none of
-// the anchor fields is set. An anchor with only some of its fields set is
-// returned too, for validation to refuse.
+// Anchor returns the lines or the cell the comment is posted on, or nil when
+// none of the anchor fields is set. An anchor with only some of its fields
+// set is returned too, for validation to refuse.
 func (dto *GistCommentDTO) Anchor() *Anchor {
-	if dto.FileName == "" && dto.CommitSha == "" && dto.LineStart == 0 && dto.LineEnd == 0 {
+	if dto.FileName == "" && dto.CommitSha == "" && dto.LineStart == 0 && dto.LineEnd == 0 && dto.CellID == "" {
 		return nil
 	}
 	return &Anchor{
@@ -355,6 +372,7 @@ func (dto *GistCommentDTO) Anchor() *Anchor {
 		CommitSha: dto.CommitSha,
 		LineStart: dto.LineStart,
 		LineEnd:   dto.LineEnd,
+		CellID:    dto.CellID,
 	}
 }
 

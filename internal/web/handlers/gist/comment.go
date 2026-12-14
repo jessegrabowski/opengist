@@ -21,8 +21,8 @@ const (
 )
 
 // Comments lists the comments of the gist's bottom list, oldest first,
-// paginated: the comments on the whole gist, and the line comments that are
-// not placed inline at HEAD.
+// paginated: the comments on the whole gist, and the comments on lines or
+// cells that are not placed inline at HEAD.
 func Comments(ctx *context.Context) error {
 	gist := ctx.GetData("gist").(*db.Gist)
 
@@ -82,6 +82,9 @@ func CreateComment(ctx *context.Context) error {
 	if errors.Is(err, handlers.ErrInvalidLineAnchor) {
 		ctx.AddFlash(ctx.Tr("validation.invalid-comment-lines"), "error")
 		return ctx.RedirectTo(gistUrl(gist) + "#comments")
+	} else if errors.Is(err, handlers.ErrInvalidCellAnchor) {
+		ctx.AddFlash(ctx.Tr("validation.invalid-comment-cell"), "error")
+		return ctx.RedirectTo(gistUrl(gist) + "#comments")
 	} else if errors.Is(err, handlers.ErrInvalidReply) {
 		ctx.AddFlash(ctx.Tr("validation.invalid-comment-reply"), "error")
 		return ctx.RedirectTo(gistUrl(gist) + "#comments")
@@ -124,14 +127,14 @@ func EditComment(ctx *context.Context) error {
 	return redirectToComment(ctx, gist, comment)
 }
 
-// ResolveComment resolves the thread a line comment roots. Any logged-in user
-// can.
+// ResolveComment resolves the thread a comment on lines or a cell roots. Any
+// logged-in user can.
 func ResolveComment(ctx *context.Context) error {
 	return setResolved(ctx, true)
 }
 
-// UnresolveComment reopens the thread a line comment roots. Any logged-in user
-// can.
+// UnresolveComment reopens the thread a comment on lines or a cell roots. Any
+// logged-in user can.
 func UnresolveComment(ctx *context.Context) error {
 	return setResolved(ctx, false)
 }

@@ -58,7 +58,7 @@
     {{ if $comment.IsResolved }}
     <div class="comment-resolved bg-muted/40 flex items-center gap-2 rounded-lg border px-4 py-2 text-sm">
         <span class="badge-secondary">{{ $page.locale.Tr "gist.comments.resolved" }}</span>
-        {{ with $comment.Anchor }}<span class="text-muted-foreground font-mono">{{ .FileName }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }}</span>{{ end }}
+        {{ with $comment.Anchor }}<span class="text-muted-foreground font-mono">{{ template "gist_comment_anchor" (dict "anchor" . "locale" $page.locale) }}</span>{{ end }}
         <button type="button" class="btn-sm-ghost ml-auto" _="on click toggle .hidden on next .thread-body">{{ $page.locale.Tr "gist.comments.show-resolved" }}</button>
     </div>
     {{ end }}
@@ -113,7 +113,7 @@
             {{ if eq $comment.UserID $page.gist.UserID }}<span class="badge-outline">{{ $page.locale.Tr "gist.comments.owner" }}</span>{{ end }}
             <a href="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/comments/{{ $comment.ID }}" hx-boost="false" class="text-muted-foreground hover:underline" title="{{ humanDate $comment.CreatedAt }}">{{ $page.locale.Tr "gist.comments.commented" }} {{ $comment.CreatedAt | humanTimeDiff }}</a>
             {{ if $comment.IsEdited }}<span class="text-muted-foreground" title="{{ humanDate $comment.UpdatedAt }}">· {{ $page.locale.Tr "gist.comments.edited" }}</span>{{ end }}
-            {{ with $comment.Anchor }}<a href="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/rev/{{ .CommitSha }}#file-{{ slug .FileName }}-{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }}" class="text-muted-foreground font-mono hover:underline">{{ .FileName }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }} @ {{ .ShortSha }}</a>{{ if not $inline }}<span class="comment-outdated badge-outline">{{ $page.locale.Tr "gist.comments.outdated" }}</span>{{ end }}{{ end }}
+            {{ with $comment.Anchor }}<a href="{{ $page.c.ExternalUrl }}/{{ $page.gist.User.Username }}/{{ $page.gist.Identifier }}/rev/{{ .CommitSha }}#file-{{ slug .FileName }}{{ if not .IsCell }}-{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }}{{ end }}" class="text-muted-foreground font-mono hover:underline">{{ template "gist_comment_anchor" (dict "anchor" . "locale" $page.locale) }} @ {{ .ShortSha }}</a>{{ if not $inline }}<span class="comment-outdated badge-outline">{{ $page.locale.Tr "gist.comments.outdated" }}</span>{{ end }}{{ end }}
         </div>
 
         {{ if $page.userLogged }}
@@ -156,6 +156,9 @@
     {{ end }}
 </article>
 {{ end }}
+
+{{/* The part of a file that .anchor names: its lines, or its notebook cell. */}}
+{{ define "gist_comment_anchor" }}{{ with .anchor }}{{ .FileName }}{{ if .IsCell }} · {{ $.locale.Tr "gist.comments.cell" }} {{ .CellID }}{{ else }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }}{{ end }}{{ end }}{{ end }}
 
 {{/* Textarea of the new comment and edit comment forms. The preview buttons
      post the enclosing form to /preview and render the result in .comment-preview,

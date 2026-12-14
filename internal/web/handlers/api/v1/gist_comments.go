@@ -70,9 +70,11 @@ func GetComment(ctx *context.Context) error {
 // CreateComment handles POST /api/gists/:uuid/comments.
 // Posts a comment as the authenticated caller on any gist they can see.
 // Body: {"body": "<markdown>"}, plus `path`, `commit_id`, `line` and an
-// optional `start_line` to attach it to lines of a file. Returns 201 with the
-// comment and a `Location` header; an empty or too long body or lines the
-// gist page does not show → 422, an archived gist → 403.
+// optional `start_line` to attach it to lines of a file, `path`, `commit_id`
+// and `cell_id` to attach it to a notebook cell, or `in_reply_to_id` to reply.
+// Returns 201 with the comment and a `Location` header; an empty or too long
+// body, lines the gist page does not show, an unknown cell or an invalid
+// reply → 422, an archived gist → 403.
 func CreateComment(ctx *context.Context) error {
 	g, err := lookupGistByUUID(ctx, ctx.Param("uuid"))
 	if err != nil {
@@ -97,7 +99,7 @@ func CreateComment(ctx *context.Context) error {
 		Content: dto.Content,
 	}
 	err = handlers.AttachComment(g, c, dto.Anchor(), dto.ParentID)
-	if errors.Is(err, handlers.ErrInvalidLineAnchor) || errors.Is(err, handlers.ErrInvalidReply) {
+	if errors.Is(err, handlers.ErrInvalidLineAnchor) || errors.Is(err, handlers.ErrInvalidCellAnchor) || errors.Is(err, handlers.ErrInvalidReply) {
 		return ctx.ErrorJson(422, err.Error(), nil)
 	} else if err != nil {
 		return ctx.ErrorJson(500, "failed to place comment", err)
@@ -225,6 +227,7 @@ func validateCommentInput(ctx *context.Context, req *types.GistCommentInput) (*d
 		CommitSha: req.CommitID,
 		LineStart: req.Line,
 		LineEnd:   req.Line,
+		CellID:    req.CellID,
 		ParentID:  req.InReplyToID,
 	}
 	if req.Body != nil {

@@ -146,8 +146,12 @@ func (comment *GistComment) ToAPI(baseURL string, gist *Gist) types.GistComment 
 	if anchor := comment.Anchor(); anchor != nil {
 		out.Path = &anchor.FileName
 		out.CommitID = &anchor.CommitSha
-		out.StartLine = &anchor.LineStart
-		out.Line = &anchor.LineEnd
+		if anchor.IsCell() {
+			out.CellID = &anchor.CellID
+		} else {
+			out.StartLine = &anchor.LineStart
+			out.Line = &anchor.LineEnd
+		}
 	}
 	out.InReplyToID = comment.ParentID
 	out.Resolved = comment.IsResolved()

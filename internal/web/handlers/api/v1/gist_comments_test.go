@@ -510,3 +510,45 @@ func TestCommentThreads_API(t *testing.T) {
 		require.Equal(t, wholeGist.ID, listed[0].ID)
 	})
 }
+
+func TestCellComments_API(t *testing.T) {
+	s := setupGetGist(t)
+	ownerWrite := apiTokenFor(t, s, "owner", db.ReadWritePermission)
+	otherWrite := apiTokenFor(t, s, "other", db.ReadWritePermission)
+	uuid := createGistViaAPI(t, s, ownerWrite, map[string]interface{}{
+		"title":      "Notebook",
+		"visibility": "public",
+		"files": fileMap{"analysis.ipynb": {"content": `{"cells": [
+			{"id": "fit-1", "cell_type": "code", "metadata": {}, "outputs": [], "execution_count": null, "source": "model = fit()"}
+		], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}`}},
+	})
+	g, err := db.GetGistByUUID(uuid)
+	require.NoError(t, err)
+	sha, err := g.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	var created types.GistComment
+	s.APIRequestUnmarshal(t, "POST", "/api/gists/"+uuid+"/comments", otherWrite, map[string]interface{}{
+		"body": "Too wide a prior", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "fit-1",
+	}, &created, 201)
+	require.Equal(t, "fit-1", *created.CellID)
+	require.Equal(t, "analysis.ipynb", *created.Path)
+	require.Equal(t, sha, *created.CommitID)
+	require.Nil(t, created.StartLine)
+	require.Nil(t, created.Line)
+
+	var reply types.GistComment
+	s.APIRequestUnmarshal(t, "POST", "/api/gists/"+uuid+"/comments", ownerWrite, map[string]interface{}{
+		"body": "Narrowed it", "in_reply_to_id": created.ID,
+	}, &reply, 201)
+	require.Nil(t, reply.CellID)
+
+	for name, body := range map[string]map[string]interface{}{
+		"UnknownCell": {"body": "no", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "gone"},
+		"WithLines":   {"body": "no", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "fit-1", "line": 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s.APIRequest(t, "POST", "/api/gists/"+uuid+"/comments", otherWrite, body, 422)
+		})
+	}
+}

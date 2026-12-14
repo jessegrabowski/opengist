@@ -619,9 +619,15 @@ paths:
         gist page shows for that file at that commit: Markdown, CSV, mermaid,
         notebook, image and binary files have none. Other lines return `422`.
 
-        To reply to a line comment, send `in_reply_to_id` instead of lines.
-        Only a line comment that is not itself a reply can be replied to, and a
-        reply has no lines of its own. Other replies return `422`.
+        To attach the comment to a cell of a Jupyter notebook, send `path`,
+        `commit_id` and `cell_id` instead of lines. The cell id is the
+        nbformat id of a cell of the notebook at that commit, which notebooks
+        older than nbformat 4.5 lack. Other cells return `422`.
+
+        To reply to a comment on lines or a cell, send `in_reply_to_id`
+        instead. Only such a comment that is not itself a reply can be replied
+        to, and a reply has no lines or cell of its own. Other replies return
+        `422`.
       requestBody:
         required: true
         content:
@@ -678,15 +684,15 @@ paths:
         **Required scope:** `gist:write`
 
         Replaces the body of a comment, and resolves or reopens the thread a
-        line comment roots when `resolved` is sent. `body` can be left out when
+        comment on lines or a cell roots when `resolved` is sent. `body` can be left out when
         `resolved` is sent. Only the author of the comment can change its body,
         and any caller can resolve a thread. Neither is possible while the gist
         is archived. Both refusals return `403`. `resolved` on a comment that
         does not root a thread returns `422`.
 
         The lines a comment is attached to and the comment it replies to cannot
-        change: `path`, `commit_id`, `start_line`, `line` and `in_reply_to_id`
-        in the request body are ignored.
+        change: `path`, `commit_id`, `start_line`, `line`, `cell_id` and
+        `in_reply_to_id` in the request body are ignored.
       requestBody:
         required: true
         content:
@@ -1173,19 +1179,22 @@ components:
           description: File the comment is attached to, or null for a comment on the whole gist.
         commit_id:
           type: [string, "null"]
-          description: Full sha of the commit the commented lines belong to, or null for a comment on the whole gist.
+          description: Full sha of the commit the commented lines or cell belong to, or null for a comment on the whole gist.
         start_line:
           type: [integer, "null"]
-          description: First commented line, or null for a comment on the whole gist.
+          description: First commented line, or null for a comment that is not on lines.
         line:
           type: [integer, "null"]
-          description: Last commented line, or null for a comment on the whole gist.
+          description: Last commented line, or null for a comment that is not on lines.
+        cell_id:
+          type: [string, "null"]
+          description: Notebook cell the comment is attached to, or null for a comment that is not on a cell.
         in_reply_to_id:
           type: [integer, "null"]
-          description: The line comment this comment replies to, or null for a comment that is not a reply. A reply has null lines.
+          description: The comment on lines or a cell that this comment replies to, or null for a comment that is not a reply. A reply has null lines and cell.
         resolved:
           type: boolean
-          description: Whether the thread this line comment roots is resolved. Always false for other comments.
+          description: Whether the thread this comment on lines or a cell roots is resolved. Always false for other comments.
         user: { $ref: "#/components/schemas/SimpleUser" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -1203,17 +1212,17 @@ components:
 
     GistCommentCreateRequest:
       type: object
-      description: Request body for creating a comment, on the whole gist or on lines of a file.
+      description: Request body for creating a comment, on the whole gist, on lines of a file or on a notebook cell.
       properties:
         body:
           type: string
           description: Markdown content of the comment. Must not be blank; at most 3000 characters.
         path:
           type: string
-          description: File to attach the comment to. Requires `commit_id` and `line`.
+          description: File to attach the comment to. Requires `commit_id`, and `line` or `cell_id`.
         commit_id:
           type: string
-          description: Full sha of the commit the lines belong to.
+          description: Full sha of the commit the lines or cell belong to.
         start_line:
           type: integer
           minimum: 1
@@ -1222,10 +1231,14 @@ components:
           type: integer
           minimum: 1
           description: Last commented line.
+        cell_id:
+          type: string
+          pattern: "^[a-zA-Z0-9_-]{1,64}$"
+          description: nbformat id of the notebook cell to comment on. Excludes the line fields.
         in_reply_to_id:
           type: integer
           minimum: 1
-          description: Line comment to reply to. Excludes the line fields.
+          description: Comment on lines or a cell to reply to. Excludes the line and cell fields.
       required: [body]
 
     GistCreateFileInput:

@@ -28,12 +28,12 @@ func Comments(ctx *context.Context) error {
 
 	pageInt := handlers.GetPage(ctx)
 
-	headBlobHashes, err := gist.BlobHashes("HEAD")
+	headFiles, err := revisionFiles(gist, "HEAD")
 	if err != nil {
 		return ctx.ErrorRes(500, "Error fetching files", err)
 	}
 
-	comments, err := gist.GetCommentsPage(db.UnplacedComments(headBlobHashes), pageInt-1, commentsPerPage+1, commentsPerPage)
+	comments, err := gist.GetCommentsPage(db.UnplacedComments(headFiles), pageInt-1, commentsPerPage+1, commentsPerPage)
 	if err != nil {
 		return ctx.ErrorRes(500, "Error fetching comments", err)
 	}
@@ -262,15 +262,15 @@ func threadRoot(gist *db.Gist, comment *db.GistComment) (*db.GistComment, error)
 // if the gist page shows it: inline at HEAD, or as one of the last comments.
 // The comment is not a reply.
 func commentPage(gist *db.Gist, comment *db.GistComment) (int, error) {
-	headBlobHashes, err := gist.BlobHashes("HEAD")
+	headFiles, err := revisionFiles(gist, "HEAD")
 	if err != nil {
 		return 0, err
 	}
-	if comment.IsPlacedAt(headBlobHashes) {
+	if comment.IsPlacedAt(headFiles) {
 		return 0, nil
 	}
 
-	bottomList := db.UnplacedComments(headBlobHashes)
+	bottomList := db.UnplacedComments(headFiles)
 	position, err := comment.Position(bottomList)
 	if err != nil {
 		return 0, err

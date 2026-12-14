@@ -67,17 +67,17 @@ func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, f
 		return err
 	}
 
-	viewedBlobHashes := blobHashes(files)
-	bottomList := db.UnplacedComments(viewedBlobHashes)
+	viewedFiles := revisionFilesOf(files)
+	bottomList := db.UnplacedComments(viewedFiles)
 	if revision != "HEAD" {
-		headBlobHashes, err := gist.BlobHashes("HEAD")
+		headFiles, err := revisionFiles(gist, "HEAD")
 		if err != nil {
 			return err
 		}
-		bottomList = db.UnplacedComments(headBlobHashes, viewedBlobHashes)
+		bottomList = db.UnplacedComments(headFiles, viewedFiles)
 	}
 
-	placed, err := gist.GetComments(db.PlacedComments(viewedBlobHashes))
+	placed, err := gist.GetComments(db.PlacedComments(viewedFiles))
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, f
 	lineThreads := map[string]map[int][]*render.RenderedComment{}
 	for _, comment := range placedThreads {
 		anchor := comment.Anchor()
-		fileName := placedFileName(viewedBlobHashes, anchor.FileName, *comment.BlobHash)
+		fileName := placedFileName(viewedFiles.BlobHashes, anchor.FileName, *comment.BlobHash)
 		threads := lineThreads[fileName]
 		if threads == nil {
 			threads = map[int][]*render.RenderedComment{}
@@ -135,13 +135,21 @@ func setCommentableSha(ctx *context.Context, gist *db.Gist, revision string) err
 	return nil
 }
 
-// blobHashes maps the name of each of the files to its blob hash.
-func blobHashes(files []*git.File) map[string]string {
+// revisionFilesOf returns what the files of a revision, read as the gist page
+// reads them, offer to place comments on.
+func revisionFilesOf(files []*git.File) db.RevisionFiles {
 	hashes := make(map[string]string, len(files))
 	for _, file := range files {
 		hashes[file.Filename] = file.Hash
 	}
-	return hashes
+	return db.RevisionFiles{BlobHashes: hashes}
+}
+
+// revisionFiles returns what the files of the gist at revision offer to place
+// comments on, as revisionFilesOf.
+func revisionFiles(gist *db.Gist, revision string) (db.RevisionFiles, error) {
+	hashes, err := gist.BlobHashes(revision)
+	return db.RevisionFiles{BlobHashes: hashes}, err
 }
 
 // placedFileName returns the name of the page's file that a comment on

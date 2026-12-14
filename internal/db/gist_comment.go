@@ -145,53 +145,60 @@ func AllComments(query *gorm.DB) *gorm.DB {
 	return query
 }
 
-// PlacedComments selects the line comments placed inline at a revision: those
-// whose file has, at that revision, the blob hash the comment was made on.
-// blobHashes maps the name of each file at the revision to its blob hash.
-func PlacedComments(blobHashes map[string]string) CommentScope {
+// RevisionFiles is what the files of a revision offer to place comments on:
+// BlobHashes maps the name of each file to its blob hash.
+type RevisionFiles struct {
+	BlobHashes map[string]string
+}
+
+// PlacedComments selects the line comments placed inline at the revision of
+// files: those whose file has, at that revision, the blob hash the comment was
+// made on.
+func PlacedComments(files RevisionFiles) CommentScope {
 	return func(query *gorm.DB) *gorm.DB {
-		condition, args := placedCondition(blobHashes)
+		condition, args := placedCondition(files)
 		return query.Where(condition, args...)
 	}
 }
 
 // UnplacedComments selects the comments on the whole gist and the line
-// comments placed at none of the revisions whose blob hashes are given, as in
+// comments placed at none of the revisions of filesByRevision, as in
 // PlacedComments. Replies are left out: they are shown with their thread.
-func UnplacedComments(blobHashesByRevision ...map[string]string) CommentScope {
+func UnplacedComments(filesByRevision ...RevisionFiles) CommentScope {
 	return func(query *gorm.DB) *gorm.DB {
 		query = query.Where("parent_id IS NULL")
-		for _, blobHashes := range blobHashesByRevision {
-			condition, args := placedCondition(blobHashes)
+		for _, files := range filesByRevision {
+			condition, args := placedCondition(files)
 			query = query.Where("(file_name IS NULL OR blob_hash IS NULL OR NOT "+condition+")", args...)
 		}
 		return query
 	}
 }
 
-// IsPlacedAt reports whether the comment is placed inline at the revision whose
-// blob hashes are given, as in PlacedComments.
-func (comment *GistComment) IsPlacedAt(blobHashes map[string]string) bool {
+// IsPlacedAt reports whether the comment is placed inline at the revision of
+// files, as in PlacedComments.
+func (comment *GistComment) IsPlacedAt(files RevisionFiles) bool {
 	if comment.FileName == nil || comment.BlobHash == nil {
 		return false
 	}
-	blobHash, ok := blobHashes[*comment.FileName]
+	blobHash, ok := files.BlobHashes[*comment.FileName]
 	return ok && blobHash == *comment.BlobHash
 }
 
 // placedCondition returns a SQL condition, and its arguments, that holds for
-// a comment whose file name and blob hash are one of the pairs of blobHashes.
-func placedCondition(blobHashes map[string]string) (string, []interface{}) {
-	if len(blobHashes) == 0 {
+// a comment whose file name and blob hash are one of the pairs of
+// files.BlobHashes.
+func placedCondition(files RevisionFiles) (string, []interface{}) {
+	if len(files.BlobHashes) == 0 {
 		return "(1 = 0)", nil
 	}
 
-	fileNames := slices.Sorted(maps.Keys(blobHashes))
+	fileNames := slices.Sorted(maps.Keys(files.BlobHashes))
 	pairs := make([]string, 0, len(fileNames))
 	args := make([]interface{}, 0, 2*len(fileNames))
 	for _, fileName := range fileNames {
 		pairs = append(pairs, "(file_name = ? AND blob_hash = ?)")
-		args = append(args, fileName, blobHashes[fileName])
+		args = append(args, fileName, files.BlobHashes[fileName])
 	}
 	return "(" + strings.Join(pairs, " OR ") + ")", args
 }

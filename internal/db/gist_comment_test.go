@@ -17,7 +17,7 @@ func TestGistCommentLineAnchorNeedsEveryColumn(t *testing.T) {
 }
 
 func TestGistCommentIsPlacedAt(t *testing.T) {
-	blobHashes := map[string]string{"main.py": "aaa", "other.py": "bbb"}
+	files := db.RevisionFiles{BlobHashes: map[string]string{"main.py": "aaa", "other.py": "bbb"}}
 	anchored := func(fileName string, blobHash string) *db.GistComment {
 		comment := &db.GistComment{}
 		comment.SetAnchor(db.Anchor{FileName: fileName, CommitSha: "abc1234def", LineStart: 1, LineEnd: 1})
@@ -39,7 +39,7 @@ func TestGistCommentIsPlacedAt(t *testing.T) {
 		"Unanchored":      {&db.GistComment{}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.Equal(t, tc.placed, tc.comment.IsPlacedAt(blobHashes))
+			require.Equal(t, tc.placed, tc.comment.IsPlacedAt(files))
 		})
 	}
 }

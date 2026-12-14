@@ -73,7 +73,7 @@
                     {{ else if $file.MimeType.IsSVG }}
                         <div class="flex justify-center p-6">{{ $file.HTML | safe }}</div>
                     {{ else if isJupyter $file.Filename }}
-                        <div class="jupyter notebook p-6">
+                        <div class="jupyter notebook p-6" data-filename="{{ $file.Filename }}">
                             <div class="text-muted-foreground flex items-center justify-center p-8" role="status" aria-label="Loading notebook">
                                 <svg class="size-5 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
                                     <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
@@ -148,6 +148,23 @@
                 </div>
             </form>
         </td></tr>
+    </template>
+    <template id="cell-comment-template">
+        <div class="cell-comment mt-3 font-sans">
+            <button type="button" class="cell-comment-open btn-sm-ghost">{{ .locale.Tr "gist.comments.comment-on-cell" }}</button>
+            <form method="post" action="{{ .c.ExternalUrl }}/{{ .gist.User.Username }}/{{ .gist.Identifier }}/comments" hx-boost="false" class="bg-card space-y-3 rounded-lg border p-4" hidden>
+                {{ .csrfHtml }}
+                <input type="hidden" name="file_name" />
+                <input type="hidden" name="commit_sha" value="{{ .commitSha }}" />
+                <input type="hidden" name="cell_id" />
+                {{ template "gist_comment_editor" (dict "content" "" "locale" .locale) }}
+                <div class="flex items-center justify-end gap-2">
+                    <button type="button" class="btn-sm-outline" hx-post="{{ .c.ExternalUrl }}/preview" hx-target="previous .comment-preview">{{ .locale.Tr "gist.new.preview" }}</button>
+                    <button type="button" class="cell-comment-cancel btn-sm-outline">{{ .locale.Tr "gist.edit.cancel" }}</button>
+                    <button type="submit" class="btn-sm">{{ .locale.Tr "gist.comments.comment" }}</button>
+                </div>
+            </form>
+        </div>
     </template>
     {{ end }}
     {{ end }}

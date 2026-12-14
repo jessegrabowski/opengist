@@ -2,6 +2,7 @@ import hljs from 'highlight.js';
 import latex from './latex';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+import { mountCellComments } from './gist-cells';
 
 // Notebook content is attacker-controlled: any user can store a `.ipynb` gist
 // whose JSON ends up injected into the page. Every fragment that reaches an
@@ -17,6 +18,9 @@ const sanitize = (html: string): string =>
     ALLOW_DATA_ATTR: false,
     FORBID_ATTR: ['_', 'script', 'data-script'],
   });
+
+// nbformat's pattern for cell ids, which the server checks the same way.
+const cellIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
 // nbformat allows `source`/`text` fields to be either a string or an array of strings.
 const joinSource = (source: string | string[]): string => Array.isArray(source) ? source.join('') : source || '';
@@ -45,11 +49,13 @@ class IPynb {
       return;
     }
 
-    this.language = this.notebook.metadata.kernelspec?.language || 'python';
+    this.language = this.notebook.metadata?.kernelspec?.language || 'python';
     this.cells = this.createCells();
   }
 
-  mount() {
+  // mount replaces the notebook's <pre> with the rendered cells, and returns
+  // the element holding them.
+  mount(): HTMLElement {
     const parent = this.element.parentElement as HTMLElement;
     parent.removeChild(this.element);
     // Keep the page out of htmx's history cache. On back/forward, htmx would
@@ -60,6 +66,7 @@ class IPynb {
       .filter((cell: HTMLElement) => !!cell?.outerHTML)
       .map((cell: HTMLElement) => cell.outerHTML)
       .join('');
+    return parent;
   }
 
   private getOutputs(cell: any): HTMLElement[] {
@@ -137,6 +144,8 @@ class IPynb {
       const outputs = this.getOutputs(cell);
 
       container.classList.add('jupyter-cell-container');
+      // set outside sanitize, which drops data-* attributes
+      if (typeof cell.id === 'string' && cellIdPattern.test(cell.id)) container.setAttribute('data-cell-id', cell.id);
       container.appendChild(cellElement);
       outputs.forEach((output: HTMLElement) => container.appendChild(output));
       return container;
@@ -157,7 +166,7 @@ export function initIpynb() {
     // then we do the heavy work and swap in the rendered cells.
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
-        if (el.isConnected) new IPynb(el).mount();
+        if (el.isConnected) mountCellComments(new IPynb(el).mount());
       })
     );
   });

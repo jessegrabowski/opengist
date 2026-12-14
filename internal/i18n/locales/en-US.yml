@@ -101,6 +101,7 @@ gist.comments.no: No comments yet
 gist.comments.for: Comments for %s
 gist.comments.outdated: Outdated
 gist.comments.comment-on-lines: Comment on selected lines
+gist.comments.comment-on-cell: Comment on cell
 gist.comments.cell: cell
 gist.comments.reply: Reply
 gist.comments.resolve: Resolve thread

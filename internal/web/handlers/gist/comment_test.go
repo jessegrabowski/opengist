@@ -1189,6 +1189,16 @@ func TestCellCommentPlacement(t *testing.T) {
 		require.NotContains(t, body, "comment-outdated")
 	})
 
+	t.Run("CellCommentFormOffered", func(t *testing.T) {
+		s.Login(t, "alice")
+		body := getBody(gistPath)
+		require.Contains(t, body, `<div class="jupyter notebook p-6" data-filename="analysis.ipynb">`)
+		require.Regexp(t, `(?s)<template id="cell-comment-template">.*name="commit_sha" value="`+firstSha+`".*name="cell_id"`, body)
+
+		s.Logout()
+		require.NotContains(t, getBody(gistPath), "cell-comment-template")
+	})
+
 	t.Run("ThreadOnACell", func(t *testing.T) {
 		s.Login(t, "alice")
 		s.Request(t, "POST", gistPath+"/comments", url.Values{

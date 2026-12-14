@@ -1,16 +1,41 @@
 package render
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"regexp"
 	"strings"
 )
 
 // NotebookCell is a cell of a Jupyter notebook: its nbformat id, empty for a
-// notebook older than nbformat 4.5, and its source.
+// notebook older than nbformat 4.5, its type, such as "code" or "markdown",
+// and its source.
 type NotebookCell struct {
 	ID     string
+	Type   string
 	Source string
+}
+
+// cellLineBreaks turns every line break into "\n", as the gist page does when
+// it numbers the lines of a code cell.
+var cellLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// Lines returns the lines of the cell's source, numbered as the gist page
+// numbers them: a line break that ends the source starts no further line.
+func (cell NotebookCell) Lines() []string {
+	lines := strings.Split(cellLineBreaks.Replace(cell.Source), "\n")
+	if lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// SourceHash returns a hash of the cell's lines, which changes whenever they
+// do.
+func (cell NotebookCell) SourceHash() string {
+	sum := sha256.Sum256([]byte(strings.Join(cell.Lines(), "\n")))
+	return hex.EncodeToString(sum[:])
 }
 
 // cellID is the nbformat pattern of a cell id.
@@ -22,24 +47,23 @@ func IsValidCellID(id string) bool {
 }
 
 // NotebookCells returns the cells of the notebook JSON content, or an error
-// when content is not JSON. A cell id or source of an unexpected type reads as
-// empty.
+// when content is not JSON. Keys are matched exactly, as the browser reads
+// them, so a key that differs only in case is ignored. A cell id, type or
+// source of an unexpected type reads as empty.
 func NotebookCells(content string) ([]NotebookCell, error) {
-	var notebook struct {
-		Cells []struct {
-			ID     json.RawMessage `json:"id"`
-			Source json.RawMessage `json:"source"`
-		} `json:"cells"`
-	}
+	var notebook map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(content), &notebook); err != nil {
 		return nil, err
 	}
+	var rawCells []map[string]json.RawMessage
+	_ = json.Unmarshal(notebook["cells"], &rawCells)
 
-	cells := make([]NotebookCell, 0, len(notebook.Cells))
-	for _, cell := range notebook.Cells {
-		var id string
-		_ = json.Unmarshal(cell.ID, &id)
-		cells = append(cells, NotebookCell{ID: id, Source: joinSource(cell.Source)})
+	cells := make([]NotebookCell, 0, len(rawCells))
+	for _, cell := range rawCells {
+		var id, cellType string
+		_ = json.Unmarshal(cell["id"], &id)
+		_ = json.Unmarshal(cell["cell_type"], &cellType)
+		cells = append(cells, NotebookCell{ID: id, Type: cellType, Source: joinSource(cell["source"])})
 	}
 	return cells, nil
 }

@@ -476,7 +476,7 @@ validation.invalid: Invalid %s
 validation.invalid-gist-topics: Invalid gist topics, they must start with a letter or number, consist of 50 characters or less, and can include hyphens
 validation.invalid-expiration-date: Invalid expiration date, it must be a valid date in the future
 validation.invalid-comment-lines: The commented lines do not exist in this file at this revision
-validation.invalid-comment-cell: The commented cell does not exist in this notebook at this revision
+validation.invalid-comment-cell: The commented cell or lines do not exist in this notebook at this revision
 validation.invalid-comment-reply: Replies can only be posted to a comment on lines or a cell that is not itself a reply
 validation.invalid-comment-resolve: Only a comment on lines or a cell that is not itself a reply can be resolved
 

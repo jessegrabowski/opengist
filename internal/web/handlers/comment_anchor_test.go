@@ -138,6 +138,9 @@ func TestAttachCellAnchor(t *testing.T) {
 	cell := func(fileName, commitSha, cellID string) *db.Anchor {
 		return &db.Anchor{FileName: fileName, CommitSha: commitSha, CellID: cellID}
 	}
+	cellLines := func(cellID string, lineStart, lineEnd uint) *db.Anchor {
+		return &db.Anchor{FileName: "analysis.ipynb", CommitSha: sha, CellID: cellID, LineStart: lineStart, LineEnd: lineEnd}
+	}
 
 	t.Run("CellOfNotebook", func(t *testing.T) {
 		comment := &db.GistComment{}
@@ -146,6 +149,18 @@ func TestAttachCellAnchor(t *testing.T) {
 		require.Nil(t, comment.LineStart)
 		require.NotEmpty(t, *comment.BlobHash)
 		require.Equal(t, "model = fit()\nmodel.summary()", *comment.Excerpt)
+		require.NotEmpty(t, *comment.CellHash)
+	})
+
+	t.Run("LinesOfCodeCell", func(t *testing.T) {
+		comment := &db.GistComment{}
+		require.NoError(t, handlers.AttachAnchor(gist, comment, cellLines("fit-1", 2, 2)))
+		require.Equal(t, cellLines("fit-1", 2, 2), comment.Anchor())
+		require.Equal(t, "model.summary()", *comment.Excerpt)
+
+		onCell := &db.GistComment{}
+		require.NoError(t, handlers.AttachAnchor(gist, onCell, cell("analysis.ipynb", sha, "fit-1")))
+		require.Equal(t, *onCell.CellHash, *comment.CellHash)
 	})
 
 	t.Run("CellOfBigNotebookWithUpperCaseExtension", func(t *testing.T) {
@@ -154,13 +169,16 @@ func TestAttachCellAnchor(t *testing.T) {
 	})
 
 	for name, invalid := range map[string]*db.Anchor{
-		"UnknownCell":        cell("analysis.ipynb", sha, "gone"),
-		"MalformedID":        cell("analysis.ipynb", sha, "fit 1"),
-		"NotANotebook":       cell("main.py", sha, "fit-1"),
-		"UnparsableNotebook": cell("broken.ipynb", sha, "fit-1"),
-		"UnknownFile":        cell("other.ipynb", sha, "fit-1"),
-		"CommitNotInHistory": cell("analysis.ipynb", dangling, "fit-1"),
-		"WithLines":          {FileName: "analysis.ipynb", CommitSha: sha, LineStart: 1, LineEnd: 1, CellID: "fit-1"},
+		"UnknownCell":         cell("analysis.ipynb", sha, "gone"),
+		"MalformedID":         cell("analysis.ipynb", sha, "fit 1"),
+		"NotANotebook":        cell("main.py", sha, "fit-1"),
+		"UnparsableNotebook":  cell("broken.ipynb", sha, "fit-1"),
+		"UnknownFile":         cell("other.ipynb", sha, "fit-1"),
+		"CommitNotInHistory":  cell("analysis.ipynb", dangling, "fit-1"),
+		"LinesOfMarkdownCell": cellLines("intro", 1, 1),
+		"LinesPastCell":       cellLines("fit-1", 2, 3),
+		"ReversedLines":       cellLines("fit-1", 2, 1),
+		"HalfARange":          cellLines("fit-1", 0, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			comment := &db.GistComment{}

@@ -1163,10 +1163,25 @@ func TestCellCommentPlacement(t *testing.T) {
 			"content": {content, notebook("model = fit()", true)},
 		}, 302)
 	}
+	// threadsOn returns the threads the page renders on the cell cellID
+	threadsOn := func(body string, cellID string) string {
+		start := strings.Index(body, `data-cell-id="`+cellID+`"`)
+		if start < 0 {
+			return ""
+		}
+		block := body[start:]
+		if end := strings.Index(block[1:], "data-cell-id="); end >= 0 {
+			block = block[:end+1]
+		}
+		return block
+	}
+	onLineOne := func(comment *db.GistComment) string {
+		return `<div class="cell-thread-item" data-line-start="1" data-line-end="1">\s*<div id="thread-` + strconv.FormatUint(uint64(comment.ID), 10) + `"`
+	}
 	// the thread is the first in the cell's container, shown until the
 	// browser moves it under the cell
 	placedOnFit := func(comment *db.GistComment) string {
-		return `<div class="cell-threads[^"]*">\s*<div class="cell-thread[^"]*" data-cell-id="fit-1">\s*<div id="thread-` + strconv.FormatUint(uint64(comment.ID), 10) + `"`
+		return `<div class="cell-threads[^"]*">\s*<div class="cell-thread[^"]*" data-cell-id="fit-1">\s*<div class="cell-thread-item">\s*<div id="thread-` + strconv.FormatUint(uint64(comment.ID), 10) + `"`
 	}
 
 	s.Login(t, "alice")
@@ -1217,7 +1232,7 @@ func TestCellCommentPlacement(t *testing.T) {
 			"content":   {"A reply on the title"},
 			"parent_id": {introID},
 		}, 302)
-		require.Regexp(t, `(?s)data-cell-id="intro">\s*<div id="thread-`+introID+`".*A reply on the title`, getBody(gistPath))
+		require.Regexp(t, `(?s)data-cell-id="intro">\s*<div class="cell-thread-item">\s*<div id="thread-`+introID+`".*A reply on the title`, getBody(gistPath))
 
 		resp := s.Request(t, "POST", commentPath(location[0], location[1], intro)+"/resolve", nil, 302)
 		require.Equal(t, gistPath+"#thread-"+introID, resp.Header.Get("Location"))
@@ -1229,12 +1244,41 @@ func TestCellCommentPlacement(t *testing.T) {
 		requireNbComments(t, location[0], location[1], 1)
 	})
 
+	var onLine *db.GistComment
+	t.Run("PlacedOnItsCellsLine", func(t *testing.T) {
+		s.Login(t, "alice")
+		s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":    {"Which draws?"},
+			"file_name":  {"analysis.ipynb"},
+			"commit_sha": {firstSha},
+			"cell_id":    {"fit-1"},
+			"line_start": {"1"},
+			"line_end":   {"1"},
+		}, 302)
+		all, err := gist.GetComments(db.AllComments)
+		require.NoError(t, err)
+		onLine = all[len(all)-1]
+
+		require.Regexp(t, onLineOne(onLine), threadsOn(getBody(gistPath), "fit-1"))
+	})
+
+	t.Run("PlacedAfterEditToAnotherCell", func(t *testing.T) {
+		editNotebook(strings.Replace(notebook("model = fit()", true), "# Fit", "# Fitting", 1))
+
+		require.Regexp(t, onLineOne(onLine), threadsOn(getBody(gistPath), "fit-1"))
+	})
+
 	t.Run("PlacedAfterEditToItsCell", func(t *testing.T) {
 		editNotebook(notebook("model = fit(draws=2000)", true))
 
 		body := getBody(gistPath)
 		require.Regexp(t, placedOnFit(comments[0]), body)
-		require.NotContains(t, body, "comment-outdated")
+		// the lines it was on changed, so the comment on them is outdated
+		require.NotContains(t, body, `data-line-start="1"`)
+		require.Regexp(t, `(?s)id="comment-`+strconv.FormatUint(uint64(onLine.ID), 10)+`".*analysis.ipynb · cell fit-1:1 @.*comment-outdated`, body)
+
+		resp := s.Request(t, "GET", commentPath(location[0], location[1], onLine), nil, 302)
+		require.Equal(t, gistPath+"#comment-"+strconv.FormatUint(uint64(onLine.ID), 10), resp.Header.Get("Location"))
 	})
 
 	t.Run("PermalinkGoesToItsCell", func(t *testing.T) {
@@ -1278,9 +1322,10 @@ func TestCellCommentPlacement(t *testing.T) {
 				flashCookie = cookie.Name + "=" + cookie.Value
 			}
 		}
-		require.Contains(t, getBodyWithCookie(t, s, gistPath, flashCookie), "The commented cell does not exist in this notebook")
-		requireNbComments(t, location[0], location[1], 7)
+		require.Contains(t, getBodyWithCookie(t, s, gistPath, flashCookie), "The commented cell or lines do not exist in this notebook")
+		requireNbComments(t, location[0], location[1], 8)
 	})
+
 }
 
 func TestNotebookWithManyCells(t *testing.T) {

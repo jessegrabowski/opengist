@@ -620,9 +620,11 @@ paths:
         notebook, image and binary files have none. Other lines return `422`.
 
         To attach the comment to a cell of a Jupyter notebook, send `path`,
-        `commit_id` and `cell_id` instead of lines. The cell id is the
-        nbformat id of a cell of the notebook at that commit, which notebooks
-        older than nbformat 4.5 lack. Other cells return `422`.
+        `commit_id` and `cell_id`. The cell id is the nbformat id of a cell of
+        the notebook at that commit, which notebooks older than nbformat 4.5
+        lack. To attach it to lines of a code cell, also send `line`, and
+        `start_line` for a range, counted from the cell's first line. Other
+        cells, and lines of markdown cells or past a cell's end, return `422`.
 
         To reply to a comment on lines or a cell, send `in_reply_to_id`
         instead. Only such a comment that is not itself a reply can be replied
@@ -1182,13 +1184,13 @@ components:
           description: Full sha of the commit the commented lines or cell belong to, or null for a comment on the whole gist.
         start_line:
           type: [integer, "null"]
-          description: First commented line, or null for a comment that is not on lines.
+          description: First commented line, of the file or of the cell when `cell_id` is set, or null for a comment that is not on lines.
         line:
           type: [integer, "null"]
-          description: Last commented line, or null for a comment that is not on lines.
+          description: Last commented line, of the file or of the cell when `cell_id` is set, or null for a comment that is not on lines.
         cell_id:
           type: [string, "null"]
-          description: Notebook cell the comment is attached to, or null for a comment that is not on a cell.
+          description: Notebook cell the comment, or the lines it is on, belongs to, or null for a comment that is not on a cell.
         in_reply_to_id:
           type: [integer, "null"]
           description: The comment on lines or a cell that this comment replies to, or null for a comment that is not a reply. A reply has null lines and cell.
@@ -1212,7 +1214,7 @@ components:
 
     GistCommentCreateRequest:
       type: object
-      description: Request body for creating a comment, on the whole gist, on lines of a file or on a notebook cell.
+      description: Request body for creating a comment, on the whole gist, on lines of a file, or on a notebook cell or lines of it.
       properties:
         body:
           type: string
@@ -1234,7 +1236,7 @@ components:
         cell_id:
           type: string
           pattern: "^[a-zA-Z0-9_-]{1,64}$"
-          description: nbformat id of the notebook cell to comment on. Excludes the line fields.
+          description: nbformat id of the notebook cell to comment on, or whose lines `start_line` and `line` are, counted from its first line.
         in_reply_to_id:
           type: integer
           minimum: 1

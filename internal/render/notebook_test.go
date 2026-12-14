@@ -12,18 +12,36 @@ func TestNotebookCells(t *testing.T) {
 		{"id": "intro", "cell_type": "markdown", "source": "# Title"},
 		{"id": "fit-1", "cell_type": "code", "source": ["a = 1\n", "b = 2"]},
 		{"cell_type": "code", "source": "no id"},
-		{"id": 7, "cell_type": "code", "source": {"not": "text"}}
+		{"id": 7, "cell_type": "code", "source": {"not": "text"}},
+		{"id": "cased", "cell_type": "code", "source": "shown", "Source": "hidden"}
 	]}`)
 	require.NoError(t, err)
 	require.Equal(t, []NotebookCell{
-		{ID: "intro", Source: "# Title"},
-		{ID: "fit-1", Source: "a = 1\nb = 2"},
-		{ID: "", Source: "no id"},
-		{ID: "", Source: ""},
+		{ID: "intro", Type: "markdown", Source: "# Title"},
+		{ID: "fit-1", Type: "code", Source: "a = 1\nb = 2"},
+		{ID: "", Type: "code", Source: "no id"},
+		{ID: "", Type: "code", Source: ""},
+		{ID: "cased", Type: "code", Source: "shown"},
 	}, cells)
 
 	_, err = NotebookCells(`{"cells": [`)
 	require.Error(t, err)
+}
+
+func TestNotebookCellLines(t *testing.T) {
+	for source, lines := range map[string][]string{
+		"":                 {},
+		"a = 1":            {"a = 1"},
+		"a = 1\n":          {"a = 1"},
+		"a = 1\r\nb = 2\r": {"a = 1", "b = 2"},
+		"a = 1\n\n":        {"a = 1", ""},
+	} {
+		require.Equal(t, lines, NotebookCell{Source: source}.Lines(), source)
+	}
+
+	hash := NotebookCell{Source: "a = 1\nb = 2"}.SourceHash()
+	require.Equal(t, hash, NotebookCell{Source: "a = 1\r\nb = 2\n"}.SourceHash())
+	require.NotEqual(t, hash, NotebookCell{Source: "a = 1\nb = 3"}.SourceHash())
 }
 
 func TestIsValidCellID(t *testing.T) {

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -156,11 +155,11 @@ func revisionFilesOf(gist *db.Gist, files []*git.File) (db.RevisionFiles, error)
 	if err != nil {
 		return db.RevisionFiles{}, err
 	}
-	revisionFiles := db.RevisionFiles{BlobHashes: map[string]string{}, CellIDs: map[string][]string{}}
+	revisionFiles := db.RevisionFiles{BlobHashes: map[string]string{}, Cells: map[string]map[string]string{}}
 	for _, file := range files {
 		revisionFiles.BlobHashes[file.Filename] = file.Hash
 		if render.IsJupyter(file.Filename) {
-			revisionFiles.CellIDs[file.Filename] = commentedCellIDs(file.Content, commented)
+			revisionFiles.Cells[file.Filename] = commentedCells(file.Content, commented)
 		}
 	}
 	return revisionFiles, nil
@@ -177,7 +176,7 @@ func revisionFiles(gist *db.Gist, revision string) (db.RevisionFiles, error) {
 	if err != nil {
 		return db.RevisionFiles{}, err
 	}
-	revisionFiles := db.RevisionFiles{BlobHashes: hashes, CellIDs: map[string][]string{}}
+	revisionFiles := db.RevisionFiles{BlobHashes: hashes, Cells: map[string]map[string]string{}}
 	for fileName := range hashes {
 		if !render.IsJupyter(fileName) || len(commented) == 0 {
 			continue
@@ -188,24 +187,25 @@ func revisionFiles(gist *db.Gist, revision string) (db.RevisionFiles, error) {
 			return db.RevisionFiles{}, err
 		}
 		if file != nil {
-			revisionFiles.CellIDs[fileName] = commentedCellIDs(file.Content, commented)
+			revisionFiles.Cells[fileName] = commentedCells(file.Content, commented)
 		}
 	}
 	return revisionFiles, nil
 }
 
-// commentedCellIDs returns the ids of the cells of the notebook content that
-// are commented on, which bounds them by the gist's comments rather than by
-// the notebook. A notebook that is not JSON has none.
-func commentedCellIDs(content string, commented map[string]bool) []string {
+// commentedCells returns the hash of the source of each cell of the notebook
+// content that is commented on, by cell id, which bounds them by the gist's
+// comments rather than by the notebook. A cell id the notebook repeats keeps
+// its first cell. A notebook that is not JSON has none.
+func commentedCells(content string, commented map[string]bool) map[string]string {
 	cells, _ := render.NotebookCells(content)
-	var ids []string
+	sourceHashes := map[string]string{}
 	for _, cell := range cells {
-		if commented[cell.ID] && !slices.Contains(ids, cell.ID) {
-			ids = append(ids, cell.ID)
+		if _, seen := sourceHashes[cell.ID]; commented[cell.ID] && !seen {
+			sourceHashes[cell.ID] = cell.SourceHash()
 		}
 	}
-	return ids
+	return sourceHashes
 }
 
 // placedFileName returns the name of the file of files that the placed comment

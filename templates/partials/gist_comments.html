@@ -157,8 +157,8 @@
 </article>
 {{ end }}
 
-{{/* The part of a file that .anchor names: its lines, or its notebook cell. */}}
-{{ define "gist_comment_anchor" }}{{ with .anchor }}{{ .FileName }}{{ if .IsCell }} · {{ $.locale.Tr "gist.comments.cell" }} {{ .CellID }}{{ else }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }}{{ end }}{{ end }}{{ end }}
+{{/* The part of a file that .anchor names: its lines, its notebook cell, or lines of that cell. */}}
+{{ define "gist_comment_anchor" }}{{ with .anchor }}{{ .FileName }}{{ if .IsCell }} · {{ $.locale.Tr "gist.comments.cell" }} {{ .CellID }}{{ end }}{{ if .HasLines }}:{{ .LineStart }}{{ if ne .LineStart .LineEnd }}-{{ .LineEnd }}{{ end }}{{ end }}{{ end }}{{ end }}
 
 {{/* Textarea of the new comment and edit comment forms. The preview buttons
      post the enclosing form to /preview and render the result in .comment-preview,

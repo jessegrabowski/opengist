@@ -519,7 +519,8 @@ func TestCellComments_API(t *testing.T) {
 		"title":      "Notebook",
 		"visibility": "public",
 		"files": fileMap{"analysis.ipynb": {"content": `{"cells": [
-			{"id": "fit-1", "cell_type": "code", "metadata": {}, "outputs": [], "execution_count": null, "source": "model = fit()"}
+			{"id": "intro", "cell_type": "markdown", "metadata": {}, "source": "# Fit"},
+			{"id": "fit-1", "cell_type": "code", "metadata": {}, "outputs": [], "execution_count": null, "source": "model = fit()\nmodel.summary()"}
 		], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}`}},
 	})
 	g, err := db.GetGistByUUID(uuid)
@@ -543,9 +544,18 @@ func TestCellComments_API(t *testing.T) {
 	}, &reply, 201)
 	require.Nil(t, reply.CellID)
 
+	var onLine types.GistComment
+	s.APIRequestUnmarshal(t, "POST", "/api/gists/"+uuid+"/comments", otherWrite, map[string]interface{}{
+		"body": "Which draws?", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "fit-1", "start_line": 1, "line": 2,
+	}, &onLine, 201)
+	require.Equal(t, "fit-1", *onLine.CellID)
+	require.Equal(t, uint(1), *onLine.StartLine)
+	require.Equal(t, uint(2), *onLine.Line)
+
 	for name, body := range map[string]map[string]interface{}{
-		"UnknownCell": {"body": "no", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "gone"},
-		"WithLines":   {"body": "no", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "fit-1", "line": 1},
+		"UnknownCell":        {"body": "no", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "gone"},
+		"LinePastCell":       {"body": "no", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "fit-1", "line": 3},
+		"LineOfMarkdownCell": {"body": "no", "path": "analysis.ipynb", "commit_id": sha, "cell_id": "intro", "line": 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s.APIRequest(t, "POST", "/api/gists/"+uuid+"/comments", otherWrite, body, 422)

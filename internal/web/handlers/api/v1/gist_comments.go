@@ -71,10 +71,11 @@ func GetComment(ctx *context.Context) error {
 // Posts a comment as the authenticated caller on any gist they can see.
 // Body: {"body": "<markdown>"}, plus `path`, `commit_id`, `line` and an
 // optional `start_line` to attach it to lines of a file, `path`, `commit_id`
-// and `cell_id` to attach it to a notebook cell, or `in_reply_to_id` to reply.
-// Returns 201 with the comment and a `Location` header; an empty or too long
-// body, lines the gist page does not show, an unknown cell or an invalid
-// reply → 422, an archived gist → 403.
+// and `cell_id`, with `line` and `start_line` for lines of it, to attach it to
+// a notebook cell, or `in_reply_to_id` to reply. Returns 201 with the comment
+// and a `Location` header; an empty or too long body, lines the gist page does
+// not show, an unknown cell or lines it lacks, or an invalid reply → 422, an
+// archived gist → 403.
 func CreateComment(ctx *context.Context) error {
 	g, err := lookupGistByUUID(ctx, ctx.Param("uuid"))
 	if err != nil {

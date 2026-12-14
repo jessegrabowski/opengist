@@ -15,22 +15,24 @@ import (
 var ErrInvalidLineAnchor = errors.New("the commented lines do not exist in this file at this commit")
 
 // ErrInvalidCellAnchor is returned by AttachAnchor for a cell that the
-// notebook does not have.
-var ErrInvalidCellAnchor = errors.New("the commented cell does not exist in this notebook at this commit")
+// notebook does not have, or lines that the cell does not have.
+var ErrInvalidCellAnchor = errors.New("the commented cell or lines do not exist in this notebook at this commit")
 
 // maxExcerptBytes caps the text of the commented lines or cell that a comment
 // keeps.
 const maxExcerptBytes = 4096
 
-// AttachAnchor attaches the comment to the lines or the notebook cell of
-// anchor, with the blob hash of the file and the text of the lines or the
-// source of the cell. The anchor must name the full sha of a commit in the
-// gist's history and a file the gist page lists at that commit, read the way
-// the page reads it, so the page's file limit and truncation apply. Lines must
-// be a range of the numbered lines the page shows for the file, or else
-// AttachAnchor returns ErrInvalidLineAnchor. A cell must be named by a valid
-// nbformat id that a cell of the notebook has, and nothing else, or else
-// AttachAnchor returns ErrInvalidCellAnchor. Other errors come from git.
+// AttachAnchor attaches the comment to the lines, the notebook cell or the
+// lines of a cell of anchor, with the blob hash of the file, the hash of the
+// cell's source and the text of the lines or the source of the cell. The
+// anchor must name the full sha of a commit in the gist's history and a file
+// the gist page lists at that commit, read the way the page reads it, so the
+// page's file limit and truncation apply. Lines of a file must be a range of
+// the numbered lines the page shows for it, or else AttachAnchor returns
+// ErrInvalidLineAnchor. A cell must be named by a valid nbformat id that a
+// cell of the notebook has, and lines of it must be a range of the lines of a
+// code cell, or else AttachAnchor returns ErrInvalidCellAnchor. Other errors
+// come from git.
 func AttachAnchor(gist *db.Gist, comment *db.GistComment, anchor *db.Anchor) error {
 	if anchor.IsCell() {
 		return attachCellAnchor(gist, comment, anchor)
@@ -56,7 +58,7 @@ func attachLineAnchor(gist *db.Gist, comment *db.GistComment, anchor *db.Anchor)
 }
 
 func attachCellAnchor(gist *db.Gist, comment *db.GistComment, anchor *db.Anchor) error {
-	if !render.IsJupyter(anchor.FileName) || !render.IsValidCellID(anchor.CellID) || anchor.LineStart != 0 || anchor.LineEnd != 0 {
+	if !render.IsJupyter(anchor.FileName) || !render.IsValidCellID(anchor.CellID) || (anchor.LineStart == 0) != (anchor.LineEnd == 0) {
 		return ErrInvalidCellAnchor
 	}
 	file, err := anchoredFile(gist, anchor, ErrInvalidCellAnchor)
@@ -71,9 +73,17 @@ func attachCellAnchor(gist *db.Gist, comment *db.GistComment, anchor *db.Anchor)
 	if index < 0 {
 		return ErrInvalidCellAnchor
 	}
+	cell := cells[index]
+	lines := cell.Lines()
+	if anchor.HasLines() {
+		if cell.Type != "code" || anchor.LineEnd < anchor.LineStart || anchor.LineEnd > uint(len(lines)) {
+			return ErrInvalidCellAnchor
+		}
+		lines = lines[anchor.LineStart-1 : anchor.LineEnd]
+	}
 
 	comment.SetAnchor(*anchor)
-	comment.SetAnchoredCode(file.Hash, capExcerpt(lineBreaks.Replace(cells[index].Source)))
+	comment.SetAnchoredCell(file.Hash, cell.SourceHash(), capExcerpt(strings.Join(lines, "\n")))
 	return nil
 }
 

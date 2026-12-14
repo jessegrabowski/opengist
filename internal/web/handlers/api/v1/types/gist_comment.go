@@ -6,8 +6,9 @@ import "time"
 // the raw Markdown content of the comment; `url` is its API URL and
 // `html_url` its web permalink, which redirects to wherever it is shown.
 // `path` and `commit_id` name the file at a commit the comment is attached
-// to, with `start_line` and `line` for lines of it or `cell_id` for a notebook
-// cell, and are null for a comment on the whole gist or a reply.
+// to, with `start_line` and `line` for lines of it, `cell_id` for a notebook
+// cell, or both for lines of that cell, and are null for a comment on the
+// whole gist or a reply.
 // `in_reply_to_id` is the comment a reply answers, and `resolved` is whether
 // the thread a comment on lines or a cell roots is resolved.
 type GistComment struct {

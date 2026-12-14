@@ -85,7 +85,7 @@
                         {{ if $.cellThreads }}{{ with index $.cellThreads $file.Filename }}
                         <div class="cell-threads space-y-3 px-6 pb-6">
                             {{ range $cellID, $threads := . }}
-                            <div class="cell-thread space-y-3" data-cell-id="{{ $cellID }}">{{ range $threads }}{{ template "gist_thread" (dict "comment" . "page" $ "inline" true) }}{{ end }}</div>
+                            <div class="cell-thread space-y-3" data-cell-id="{{ $cellID }}">{{ range $threads }}<div class="cell-thread-item"{{ with .Anchor }}{{ if .HasLines }} data-line-start="{{ .LineStart }}" data-line-end="{{ .LineEnd }}"{{ end }}{{ end }}>{{ template "gist_thread" (dict "comment" . "page" $ "inline" true) }}</div>{{ end }}</div>
                             {{ end }}
                         </div>
                         {{ end }}{{ end }}

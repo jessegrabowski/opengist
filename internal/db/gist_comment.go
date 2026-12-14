@@ -16,8 +16,9 @@ import (
 // removed along with their gist or their author. A comment either has
 // FileName and CommitSha, anchoring it to a file at a commit, or neither. An
 // anchored comment is on a range of lines of the file, LineStart to LineEnd,
-// or on the cell CellID of a notebook. It also keeps the file's BlobHash and
-// an Excerpt of the commented lines or cell at that commit, which stay
+// on the cell CellID of a notebook, or on lines LineStart to LineEnd of that
+// cell. It also keeps the file's BlobHash, the CellHash of the cell's source,
+// and an Excerpt of the commented lines or cell at that commit, which stay
 // readable after the commit is gone. An anchored comment that is not a
 // reply roots a thread: other comments reply to it through ParentID, and it
 // can be resolved. Replies have no anchor of their own.
@@ -32,6 +33,7 @@ type GistComment struct {
 	LineStart  *uint
 	LineEnd    *uint
 	CellID     *string
+	CellHash   *string
 	BlobHash   *string
 	Excerpt    *string
 	ParentID   *uint `gorm:"index"`
@@ -41,7 +43,8 @@ type GistComment struct {
 }
 
 // Anchor is the part of a file at a commit that a comment can be attached to:
-// a range of lines, LineStart to LineEnd, or the notebook cell CellID.
+// a range of lines, LineStart to LineEnd, the notebook cell CellID, or a range
+// of lines of that cell.
 type Anchor struct {
 	FileName  string
 	CommitSha string
@@ -50,9 +53,15 @@ type Anchor struct {
 	CellID    string
 }
 
-// IsCell reports whether the anchor is a notebook cell.
+// IsCell reports whether the anchor is a notebook cell or lines of one.
 func (anchor Anchor) IsCell() bool {
 	return anchor.CellID != ""
+}
+
+// HasLines reports whether the anchor is a range of lines, of a file or of a
+// cell.
+func (anchor Anchor) HasLines() bool {
+	return anchor.LineStart != 0
 }
 
 // ShortSha returns the first 7 characters of the commit sha.
@@ -63,33 +72,36 @@ func (anchor Anchor) ShortSha() string {
 	return anchor.CommitSha[:7]
 }
 
-// Anchor returns the lines or the cell the comment is attached to, or nil for
-// a comment on the whole gist.
+// Anchor returns the lines, the cell or the lines of a cell the comment is
+// attached to, or nil for a comment on the whole gist.
 func (comment *GistComment) Anchor() *Anchor {
-	if comment.FileName == nil || comment.CommitSha == nil {
+	if comment.FileName == nil || comment.CommitSha == nil || (comment.LineStart == nil) != (comment.LineEnd == nil) {
+		return nil
+	}
+	if comment.CellID == nil && comment.LineStart == nil {
 		return nil
 	}
 	anchor := &Anchor{FileName: *comment.FileName, CommitSha: *comment.CommitSha}
-	switch {
-	case comment.CellID != nil && comment.LineStart == nil && comment.LineEnd == nil:
+	if comment.CellID != nil {
 		anchor.CellID = *comment.CellID
-	case comment.CellID == nil && comment.LineStart != nil && comment.LineEnd != nil:
+	}
+	if comment.LineStart != nil {
 		anchor.LineStart = *comment.LineStart
 		anchor.LineEnd = *comment.LineEnd
-	default:
-		return nil
 	}
 	return anchor
 }
 
-// SetAnchor attaches the comment to the lines or the cell of anchor.
+// SetAnchor attaches the comment to the lines, the cell or the lines of a cell
+// of anchor.
 func (comment *GistComment) SetAnchor(anchor Anchor) {
 	comment.FileName = &anchor.FileName
 	comment.CommitSha = &anchor.CommitSha
-	comment.LineStart, comment.LineEnd, comment.CellID = nil, nil, nil
+	comment.LineStart, comment.LineEnd, comment.CellID, comment.CellHash = nil, nil, nil, nil
 	if anchor.IsCell() {
 		comment.CellID = &anchor.CellID
-	} else {
+	}
+	if anchor.HasLines() || !anchor.IsCell() {
 		comment.LineStart = &anchor.LineStart
 		comment.LineEnd = &anchor.LineEnd
 	}
@@ -100,6 +112,14 @@ func (comment *GistComment) SetAnchor(anchor Anchor) {
 func (comment *GistComment) SetAnchoredCode(blobHash string, excerpt string) {
 	comment.BlobHash = &blobHash
 	comment.Excerpt = &excerpt
+}
+
+// SetAnchoredCell keeps the blob hash of the commented notebook, the hash of
+// the source of the commented cell, and the text of the cell or of its
+// commented lines.
+func (comment *GistComment) SetAnchoredCell(blobHash string, cellHash string, excerpt string) {
+	comment.SetAnchoredCode(blobHash, excerpt)
+	comment.CellHash = &cellHash
 }
 
 // IsThreadRoot reports whether the comment roots a thread that can be replied
@@ -179,17 +199,18 @@ func AllComments(query *gorm.DB) *gorm.DB {
 }
 
 // RevisionFiles is what the files of a revision offer to place comments on:
-// BlobHashes maps the name of each file to its blob hash, and CellIDs the name
-// of each notebook to the ids of its cells, or of those a comment is on.
+// BlobHashes maps the name of each file to its blob hash, and Cells the name
+// of each notebook to the hash of the source of each of its cells, or of
+// those a comment is on, by cell id.
 type RevisionFiles struct {
 	BlobHashes map[string]string
-	CellIDs    map[string][]string
+	Cells      map[string]map[string]string
 }
 
 // PlacedComments selects the comments placed inline at the revision of files:
-// the line comments whose file has, at that revision, the blob hash the
-// comment was made on, and the comments on a cell that the notebook still
-// has.
+// the comments on lines of a file that has, at that revision, the blob hash
+// the comment was made on, the comments on a cell that the notebook still has,
+// and the comments on lines of a cell whose source is unchanged.
 func PlacedComments(files RevisionFiles) CommentScope {
 	return func(query *gorm.DB) *gorm.DB {
 		condition, args := placedCondition(files)
@@ -218,7 +239,11 @@ func (comment *GistComment) IsPlacedAt(files RevisionFiles) bool {
 		return false
 	}
 	if comment.CellID != nil {
-		return slices.Contains(files.CellIDs[*comment.FileName], *comment.CellID)
+		cellHash, ok := files.Cells[*comment.FileName][*comment.CellID]
+		if comment.LineStart == nil {
+			return ok
+		}
+		return ok && comment.CellHash != nil && cellHash == *comment.CellHash
 	}
 	if comment.BlobHash == nil {
 		return false
@@ -228,8 +253,7 @@ func (comment *GistComment) IsPlacedAt(files RevisionFiles) bool {
 }
 
 // placedCondition returns a SQL condition, and its arguments, that holds for
-// a line comment whose file name and blob hash are one of the pairs of
-// files.BlobHashes, and for a comment on a cell of files.CellIDs.
+// a comment placed at the revision of files, as in PlacedComments.
 func placedCondition(files RevisionFiles) (string, []interface{}) {
 	var alternatives []string
 	var args []interface{}
@@ -237,12 +261,18 @@ func placedCondition(files RevisionFiles) (string, []interface{}) {
 		alternatives = append(alternatives, "(cell_id IS NULL AND file_name = ? AND blob_hash = ?)")
 		args = append(args, fileName, files.BlobHashes[fileName])
 	}
-	for _, fileName := range slices.Sorted(maps.Keys(files.CellIDs)) {
-		if len(files.CellIDs[fileName]) == 0 {
+	for _, fileName := range slices.Sorted(maps.Keys(files.Cells)) {
+		cellHashes := files.Cells[fileName]
+		if len(cellHashes) == 0 {
 			continue
 		}
-		alternatives = append(alternatives, "(cell_id IS NOT NULL AND file_name = ? AND cell_id IN ?)")
-		args = append(args, fileName, files.CellIDs[fileName])
+		cellIDs := slices.Sorted(maps.Keys(cellHashes))
+		alternatives = append(alternatives, "(cell_id IS NOT NULL AND line_start IS NULL AND file_name = ? AND cell_id IN ?)")
+		args = append(args, fileName, cellIDs)
+		for _, cellID := range cellIDs {
+			alternatives = append(alternatives, "(cell_id IS NOT NULL AND line_start IS NOT NULL AND file_name = ? AND cell_id = ? AND cell_hash = ?)")
+			args = append(args, fileName, cellID, cellHashes[cellID])
+		}
 	}
 	if len(alternatives) == 0 {
 		return "(1 = 0)", nil

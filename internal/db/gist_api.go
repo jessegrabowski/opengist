@@ -148,7 +148,8 @@ func (comment *GistComment) ToAPI(baseURL string, gist *Gist) types.GistComment 
 		out.CommitID = &anchor.CommitSha
 		if anchor.IsCell() {
 			out.CellID = &anchor.CellID
-		} else {
+		}
+		if anchor.HasLines() {
 			out.StartLine = &anchor.LineStart
 			out.Line = &anchor.LineEnd
 		}

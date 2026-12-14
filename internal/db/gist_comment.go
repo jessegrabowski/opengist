@@ -144,6 +144,21 @@ func (gist *Gist) GetReplies(rootIDs []uint) (map[uint][]*GistComment, error) {
 	return replies, err
 }
 
+// CommentedCellIDs returns the ids of the notebook cells that comments of the
+// gist are on.
+func (gist *Gist) CommentedCellIDs() (map[string]bool, error) {
+	var ids []string
+	err := db.Model(&GistComment{}).
+		Where("gist_id = ? AND cell_id IS NOT NULL", gist.ID).
+		Distinct().
+		Pluck("cell_id", &ids).Error
+	commented := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		commented[id] = true
+	}
+	return commented, err
+}
+
 // GetComments returns every comment in scope posted on the gist, oldest
 // first, with their author preloaded.
 func (gist *Gist) GetComments(scope CommentScope) ([]*GistComment, error) {
@@ -164,14 +179,17 @@ func AllComments(query *gorm.DB) *gorm.DB {
 }
 
 // RevisionFiles is what the files of a revision offer to place comments on:
-// BlobHashes maps the name of each file to its blob hash.
+// BlobHashes maps the name of each file to its blob hash, and CellIDs the name
+// of each notebook to the ids of its cells, or of those a comment is on.
 type RevisionFiles struct {
 	BlobHashes map[string]string
+	CellIDs    map[string][]string
 }
 
-// PlacedComments selects the line comments placed inline at the revision of
-// files: those whose file has, at that revision, the blob hash the comment was
-// made on.
+// PlacedComments selects the comments placed inline at the revision of files:
+// the line comments whose file has, at that revision, the blob hash the
+// comment was made on, and the comments on a cell that the notebook still
+// has.
 func PlacedComments(files RevisionFiles) CommentScope {
 	return func(query *gorm.DB) *gorm.DB {
 		condition, args := placedCondition(files)
@@ -196,7 +214,13 @@ func UnplacedComments(filesByRevision ...RevisionFiles) CommentScope {
 // IsPlacedAt reports whether the comment is placed inline at the revision of
 // files, as in PlacedComments.
 func (comment *GistComment) IsPlacedAt(files RevisionFiles) bool {
-	if comment.FileName == nil || comment.BlobHash == nil || comment.CellID != nil {
+	if comment.FileName == nil {
+		return false
+	}
+	if comment.CellID != nil {
+		return slices.Contains(files.CellIDs[*comment.FileName], *comment.CellID)
+	}
+	if comment.BlobHash == nil {
 		return false
 	}
 	blobHash, ok := files.BlobHashes[*comment.FileName]
@@ -205,13 +229,20 @@ func (comment *GistComment) IsPlacedAt(files RevisionFiles) bool {
 
 // placedCondition returns a SQL condition, and its arguments, that holds for
 // a line comment whose file name and blob hash are one of the pairs of
-// files.BlobHashes.
+// files.BlobHashes, and for a comment on a cell of files.CellIDs.
 func placedCondition(files RevisionFiles) (string, []interface{}) {
 	var alternatives []string
 	var args []interface{}
 	for _, fileName := range slices.Sorted(maps.Keys(files.BlobHashes)) {
 		alternatives = append(alternatives, "(cell_id IS NULL AND file_name = ? AND blob_hash = ?)")
 		args = append(args, fileName, files.BlobHashes[fileName])
+	}
+	for _, fileName := range slices.Sorted(maps.Keys(files.CellIDs)) {
+		if len(files.CellIDs[fileName]) == 0 {
+			continue
+		}
+		alternatives = append(alternatives, "(cell_id IS NOT NULL AND file_name = ? AND cell_id IN ?)")
+		args = append(args, fileName, files.CellIDs[fileName])
 	}
 	if len(alternatives) == 0 {
 		return "(1 = 0)", nil

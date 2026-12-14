@@ -1120,3 +1120,192 @@ func TestThreadsInTheBottomList(t *testing.T) {
 	require.NoError(t, err)
 	require.Regexp(t, `(?s)Outdated root.*Reply 6.*On the whole gist`, string(body))
 }
+
+func TestCellCommentPlacement(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	notebook := func(fitSource string, withFit bool) string {
+		cells := `{"id": "intro", "cell_type": "markdown", "metadata": {}, "source": "# Fit"}`
+		if withFit {
+			cells += `, {"id": "fit-1", "cell_type": "code", "metadata": {}, "outputs": [], "execution_count": null, "source": "` + fitSource + `"}`
+		}
+		return `{"cells": [` + cells + `], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}`
+	}
+	s.Register(t, "thomas")
+	s.Register(t, "alice")
+	s.Login(t, "thomas")
+	resp := s.Request(t, "POST", "/", url.Values{
+		"title":   {"Test"},
+		"name":    {"analysis.ipynb", "copy.ipynb"},
+		"content": {notebook("model = fit()", true), notebook("model = fit()", true)},
+		"private": {"0"},
+	}, 302)
+	gistPath := resp.Header.Get("Location")
+	location := strings.Split(strings.TrimPrefix(gistPath, "/"), "/")
+	gist, err := db.GetGist(location[0], location[1])
+	require.NoError(t, err)
+	firstSha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	getBody := func(uri string) string {
+		resp := s.Request(t, "GET", uri, nil, 200)
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return string(body)
+	}
+	// copy.ipynb keeps a cell fit-1 throughout
+	editNotebook := func(content string) {
+		s.Login(t, "thomas")
+		s.Request(t, "POST", gistPath+"/edit", url.Values{
+			"title":   {"Test"},
+			"name":    {"analysis.ipynb", "copy.ipynb"},
+			"content": {content, notebook("model = fit()", true)},
+		}, 302)
+	}
+	// the thread is the first in the cell's container, shown until the
+	// browser moves it under the cell
+	placedOnFit := func(comment *db.GistComment) string {
+		return `<div class="cell-threads[^"]*">\s*<div class="cell-thread[^"]*" data-cell-id="fit-1">\s*<div id="thread-` + strconv.FormatUint(uint64(comment.ID), 10) + `"`
+	}
+
+	s.Login(t, "alice")
+	resp = s.Request(t, "POST", gistPath+"/comments", url.Values{
+		"content":    {"Too wide a prior"},
+		"file_name":  {"analysis.ipynb"},
+		"commit_sha": {firstSha},
+		"cell_id":    {"fit-1"},
+	}, 302)
+	comments, err := gist.GetComments(db.AllComments)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	commentAnchor := "comment-" + strconv.FormatUint(uint64(comments[0].ID), 10)
+	commentId := `id="` + commentAnchor + `"`
+	require.Equal(t, gistPath+"#"+commentAnchor, resp.Header.Get("Location"))
+
+	t.Run("PlacedOnItsCell", func(t *testing.T) {
+		body := getBody(gistPath)
+		require.Regexp(t, placedOnFit(comments[0]), body)
+		require.NotContains(t, body, "comment-outdated")
+	})
+
+	t.Run("ThreadOnACell", func(t *testing.T) {
+		s.Login(t, "alice")
+		s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":    {"On the title"},
+			"file_name":  {"analysis.ipynb"},
+			"commit_sha": {firstSha},
+			"cell_id":    {"intro"},
+		}, 302)
+		all, err := gist.GetComments(db.AllComments)
+		require.NoError(t, err)
+		intro := all[len(all)-1]
+		introID := strconv.FormatUint(uint64(intro.ID), 10)
+
+		s.Login(t, "thomas")
+		s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":   {"A reply on the title"},
+			"parent_id": {introID},
+		}, 302)
+		require.Regexp(t, `(?s)data-cell-id="intro">\s*<div id="thread-`+introID+`".*A reply on the title`, getBody(gistPath))
+
+		resp := s.Request(t, "POST", commentPath(location[0], location[1], intro)+"/resolve", nil, 302)
+		require.Equal(t, gistPath+"#thread-"+introID, resp.Header.Get("Location"))
+		require.Contains(t, getBody(gistPath), `class="comment-resolved`)
+		s.Request(t, "POST", commentPath(location[0], location[1], intro)+"/unresolve", nil, 302)
+		require.NotContains(t, getBody(gistPath), `class="comment-resolved`)
+
+		s.Request(t, "POST", commentPath(location[0], location[1], intro)+"/delete", nil, 302)
+		requireNbComments(t, location[0], location[1], 1)
+	})
+
+	t.Run("PlacedAfterEditToItsCell", func(t *testing.T) {
+		editNotebook(notebook("model = fit(draws=2000)", true))
+
+		body := getBody(gistPath)
+		require.Regexp(t, placedOnFit(comments[0]), body)
+		require.NotContains(t, body, "comment-outdated")
+	})
+
+	t.Run("PermalinkGoesToItsCell", func(t *testing.T) {
+		// more comments in the bottom list than the gist page shows
+		for i := range 6 {
+			postComment(t, s, location[0], location[1], fmt.Sprintf("On the whole gist %d", i), 302)
+		}
+		resp := s.Request(t, "GET", commentPath(location[0], location[1], comments[0]), nil, 302)
+		require.Equal(t, gistPath+"#"+commentAnchor, resp.Header.Get("Location"))
+	})
+
+	t.Run("OutdatedAfterItsCellIsDeleted", func(t *testing.T) {
+		editNotebook(notebook("", false))
+
+		require.NotContains(t, getBody(gistPath), "cell-threads")
+		// older than the last comments the gist page shows
+		body := getBody(gistPath + "/comments")
+		require.Contains(t, body, commentId)
+		require.Contains(t, body, `class="comment-outdated`)
+		require.Contains(t, body, ">model = fit()</pre>")
+
+		// placed again at the revision it was made on, and so not in the
+		// bottom list there
+		body = getBody(gistPath + "/rev/" + firstSha)
+		require.Regexp(t, placedOnFit(comments[0]), body)
+		require.NotContains(t, body, "comment-outdated")
+	})
+
+	t.Run("UnknownCell", func(t *testing.T) {
+		s.Login(t, "alice")
+		resp := s.Request(t, "POST", gistPath+"/comments", url.Values{
+			"content":    {"Nowhere"},
+			"file_name":  {"analysis.ipynb"},
+			"commit_sha": {firstSha},
+			"cell_id":    {"gone"},
+		}, 302)
+		require.Equal(t, gistPath+"#comments", resp.Header.Get("Location"))
+		var flashCookie string
+		for _, cookie := range resp.Cookies() {
+			if cookie.Name == "flash" {
+				flashCookie = cookie.Name + "=" + cookie.Value
+			}
+		}
+		require.Contains(t, getBodyWithCookie(t, s, gistPath, flashCookie), "The commented cell does not exist in this notebook")
+		requireNbComments(t, location[0], location[1], 7)
+	})
+}
+
+func TestNotebookWithManyCells(t *testing.T) {
+	s := webtest.Setup(t)
+	defer webtest.Teardown(t)
+
+	// more cells than SQLite takes query parameters
+	cells := make([]string, 40000)
+	for i := range cells {
+		cells[i] = fmt.Sprintf(`{"id": "c%d", "cell_type": "code", "source": ""}`, i)
+	}
+	s.Register(t, "thomas")
+	s.Login(t, "thomas")
+	resp := s.Request(t, "POST", "/", url.Values{
+		"title":   {"Test"},
+		"name":    {"many.ipynb"},
+		"content": {`{"cells": [` + strings.Join(cells, ",") + `], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}`},
+		"private": {"0"},
+	}, 302)
+	gistPath := resp.Header.Get("Location")
+	location := strings.Split(strings.TrimPrefix(gistPath, "/"), "/")
+	gist, err := db.GetGist(location[0], location[1])
+	require.NoError(t, err)
+	sha, err := gist.ResolveRevision("HEAD")
+	require.NoError(t, err)
+
+	s.Request(t, "POST", gistPath+"/comments", url.Values{
+		"content":    {"On the last cell"},
+		"file_name":  {"many.ipynb"},
+		"commit_sha": {sha},
+		"cell_id":    {"c39999"},
+	}, 302)
+	resp = s.Request(t, "GET", gistPath, nil, 200)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(body), `data-cell-id="c39999"`)
+	s.Request(t, "GET", gistPath+"/comments", nil, 200)
+}

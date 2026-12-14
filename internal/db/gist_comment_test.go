@@ -30,7 +30,10 @@ func TestGistCommentCellAnchor(t *testing.T) {
 }
 
 func TestGistCommentIsPlacedAt(t *testing.T) {
-	files := db.RevisionFiles{BlobHashes: map[string]string{"main.py": "aaa", "other.py": "bbb"}}
+	files := db.RevisionFiles{
+		BlobHashes: map[string]string{"main.py": "aaa", "other.py": "bbb", "fit.ipynb": "nnn", "copy.ipynb": "ccc"},
+		CellIDs:    map[string][]string{"fit.ipynb": {"intro", "fit-1"}, "copy.ipynb": {"other"}},
+	}
 	anchored := func(fileName string, blobHash string) *db.GistComment {
 		comment := &db.GistComment{}
 		comment.SetAnchor(db.Anchor{FileName: fileName, CommitSha: "abc1234def", LineStart: 1, LineEnd: 1})
@@ -39,6 +42,12 @@ func TestGistCommentIsPlacedAt(t *testing.T) {
 	}
 	withoutBlobHash := anchored("main.py", "aaa")
 	withoutBlobHash.BlobHash = nil
+	onCell := func(fileName string, cellID string) *db.GistComment {
+		comment := &db.GistComment{}
+		comment.SetAnchor(db.Anchor{FileName: fileName, CommitSha: "abc1234def", CellID: cellID})
+		comment.SetAnchoredCode("old", "a = 1")
+		return comment
+	}
 
 	for name, tc := range map[string]struct {
 		comment *db.GistComment
@@ -49,6 +58,9 @@ func TestGistCommentIsPlacedAt(t *testing.T) {
 		"OtherFilesBlob":  {anchored("main.py", "bbb"), false},
 		"RemovedFile":     {anchored("gone.py", "aaa"), false},
 		"WithoutBlobHash": {withoutBlobHash, false},
+		"OnCell":          {onCell("fit.ipynb", "fit-1"), true},
+		"OnDeletedCell":   {onCell("fit.ipynb", "gone"), false},
+		"OnOtherNotebook": {onCell("copy.ipynb", "fit-1"), false},
 		"Unanchored":      {&db.GistComment{}, false},
 	} {
 		t.Run(name, func(t *testing.T) {

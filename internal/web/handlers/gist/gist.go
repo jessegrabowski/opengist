@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,8 +58,9 @@ func GistIndex(ctx *context.Context) error {
 	return ctx.Html("gist.html")
 }
 
-// setGistPageComments sets the line comments placed inline at the revision,
-// as lineThreads, and the last comments of the bottom list, as comments. The
+// setGistPageComments sets the comments placed inline at the revision, on
+// lines as lineThreads and on notebook cells as cellThreads, and the last
+// comments of the bottom list, as comments. The
 // bottom list is measured against HEAD and leaves out what the page already
 // shows inline. When the revision is a commit in HEAD's history, which can
 // take line comments, it also sets its full sha as commitSha.
@@ -67,7 +69,10 @@ func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, f
 		return err
 	}
 
-	viewedFiles := revisionFilesOf(files)
+	viewedFiles, err := revisionFilesOf(gist, files)
+	if err != nil {
+		return err
+	}
 	bottomList := db.UnplacedComments(viewedFiles)
 	if revision != "HEAD" {
 		headFiles, err := revisionFiles(gist, "HEAD")
@@ -86,17 +91,18 @@ func setGistPageComments(ctx *context.Context, gist *db.Gist, revision string, f
 		return err
 	}
 	lineThreads := map[string]map[int][]*render.RenderedComment{}
+	cellThreads := map[string]map[string][]*render.RenderedComment{}
 	for _, comment := range placedThreads {
 		anchor := comment.Anchor()
-		fileName := placedFileName(viewedFiles.BlobHashes, anchor.FileName, *comment.BlobHash)
-		threads := lineThreads[fileName]
-		if threads == nil {
-			threads = map[int][]*render.RenderedComment{}
-			lineThreads[fileName] = threads
+		fileName := placedFileName(viewedFiles, comment.GistComment)
+		if anchor.IsCell() {
+			addThread(cellThreads, fileName, anchor.CellID, comment)
+		} else {
+			addThread(lineThreads, fileName, int(anchor.LineEnd), comment)
 		}
-		threads[int(anchor.LineEnd)] = append(threads[int(anchor.LineEnd)], comment)
 	}
 	ctx.SetData("lineThreads", lineThreads)
+	ctx.SetData("cellThreads", cellThreads)
 
 	// One more than shown, to know if there are older ones on the comments page
 	comments, err := gist.GetLastComments(bottomList, lastCommentsCount+1)
@@ -135,32 +141,88 @@ func setCommentableSha(ctx *context.Context, gist *db.Gist, revision string) err
 	return nil
 }
 
-// revisionFilesOf returns what the files of a revision, read as the gist page
-// reads them, offer to place comments on.
-func revisionFilesOf(files []*git.File) db.RevisionFiles {
-	hashes := make(map[string]string, len(files))
-	for _, file := range files {
-		hashes[file.Filename] = file.Hash
+// addThread adds thread to the threads of fileName at key.
+func addThread[K comparable](threads map[string]map[K][]*render.RenderedComment, fileName string, key K, thread *render.RenderedComment) {
+	if threads[fileName] == nil {
+		threads[fileName] = map[K][]*render.RenderedComment{}
 	}
-	return db.RevisionFiles{BlobHashes: hashes}
+	threads[fileName][key] = append(threads[fileName][key], thread)
+}
+
+// revisionFilesOf returns what the files of a revision, read as the gist page
+// reads them, offer to place the gist's comments on.
+func revisionFilesOf(gist *db.Gist, files []*git.File) (db.RevisionFiles, error) {
+	commented, err := gist.CommentedCellIDs()
+	if err != nil {
+		return db.RevisionFiles{}, err
+	}
+	revisionFiles := db.RevisionFiles{BlobHashes: map[string]string{}, CellIDs: map[string][]string{}}
+	for _, file := range files {
+		revisionFiles.BlobHashes[file.Filename] = file.Hash
+		if render.IsJupyter(file.Filename) {
+			revisionFiles.CellIDs[file.Filename] = commentedCellIDs(file.Content, commented)
+		}
+	}
+	return revisionFiles, nil
 }
 
 // revisionFiles returns what the files of the gist at revision offer to place
-// comments on, as revisionFilesOf.
+// its comments on, as revisionFilesOf.
 func revisionFiles(gist *db.Gist, revision string) (db.RevisionFiles, error) {
 	hashes, err := gist.BlobHashes(revision)
-	return db.RevisionFiles{BlobHashes: hashes}, err
+	if err != nil {
+		return db.RevisionFiles{}, err
+	}
+	commented, err := gist.CommentedCellIDs()
+	if err != nil {
+		return db.RevisionFiles{}, err
+	}
+	revisionFiles := db.RevisionFiles{BlobHashes: hashes, CellIDs: map[string][]string{}}
+	for fileName := range hashes {
+		if !render.IsJupyter(fileName) || len(commented) == 0 {
+			continue
+		}
+		// read whole, as the gist page reads notebooks
+		file, err := gist.File(revision, fileName, false)
+		if err != nil {
+			return db.RevisionFiles{}, err
+		}
+		if file != nil {
+			revisionFiles.CellIDs[fileName] = commentedCellIDs(file.Content, commented)
+		}
+	}
+	return revisionFiles, nil
 }
 
-// placedFileName returns the name of the page's file that a comment on
-// fileName with blobHash is placed on. It is fileName, unless the database
-// compares names case-insensitively and the file was renamed only in case.
-func placedFileName(blobHashes map[string]string, fileName string, blobHash string) string {
-	if _, ok := blobHashes[fileName]; ok {
+// commentedCellIDs returns the ids of the cells of the notebook content that
+// are commented on, which bounds them by the gist's comments rather than by
+// the notebook. A notebook that is not JSON has none.
+func commentedCellIDs(content string, commented map[string]bool) []string {
+	cells, _ := render.NotebookCells(content)
+	var ids []string
+	for _, cell := range cells {
+		if commented[cell.ID] && !slices.Contains(ids, cell.ID) {
+			ids = append(ids, cell.ID)
+		}
+	}
+	return ids
+}
+
+// placedFileName returns the name of the file of files that the placed comment
+// is placed on. It is the comment's file name, unless the database compares
+// names case-insensitively and the file was renamed only in case.
+func placedFileName(files db.RevisionFiles, comment *db.GistComment) string {
+	fileName := *comment.FileName
+	if _, ok := files.BlobHashes[fileName]; ok {
 		return fileName
 	}
-	for name, hash := range blobHashes {
-		if strings.EqualFold(name, fileName) && hash == blobHash {
+	for name := range files.BlobHashes {
+		if !strings.EqualFold(name, fileName) {
+			continue
+		}
+		renamed := *comment
+		renamed.FileName = &name
+		if renamed.IsPlacedAt(files) {
 			return name
 		}
 	}
